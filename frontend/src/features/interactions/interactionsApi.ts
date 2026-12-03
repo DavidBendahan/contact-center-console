@@ -1,5 +1,6 @@
 import type { FetchBaseQueryMeta } from '@reduxjs/toolkit/query'
 import { baseApi } from '../../api/baseApi'
+import { lostAccess } from '../../api/errors'
 import type { Envelope, Interaction, InteractionInput, Paginated } from '../../api/types'
 
 export interface CreateInteractionArgs extends InteractionInput {
@@ -32,8 +33,11 @@ export const interactionsApi = baseApi.injectEndpoints({
         ...response.data,
         replayed: meta?.response?.status === 200,
       }),
+      // Success: the timeline, the contact (last interaction) and the list order changed.
+      // Access lost (403/404): the same tags, so the page drops what it can no longer show.
+      // Any other failure changed nothing.
       invalidatesTags: (_result, error, { contactId }) =>
-        error ? [] : [{ type: 'Interactions', id: contactId }, { type: 'Contact', id: contactId }, 'ContactList'],
+        !error || lostAccess(error) ? [{ type: 'Interactions', id: contactId }, { type: 'Contact', id: contactId }, 'ContactList'] : [],
     }),
   }),
 })

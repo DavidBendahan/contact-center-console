@@ -30,13 +30,18 @@ export function ContactDetailPage() {
   // keyset cursors for older pages were computed before the new row shifted the list.
   const [timelineKey, setTimelineKey] = useState(0)
 
+  const loadError = error ? toAppError(error) : null
+  // Access lost (or never had) is final: show nothing of the record. Any other failure of a
+  // background refresh keeps the last loaded record on screen with a warning, so drafts and
+  // forms below it are not torn down by a transient error.
+  const accessDenied = loadError !== null && [401, 403, 404].includes(loadError.status as number)
+
   if (isLoading || (isFetching && !contact)) return <Spinner label="Loading contact…" />
-  if (error || !contact) {
-    const appError = toAppError(error)
+  if (accessDenied || !contact) {
     return (
       <div className="stack">
         <Link to="/contacts">← Back to contacts</Link>
-        <ErrorBanner error={appError} onRetry={appError.status === 404 ? undefined : refetch} />
+        <ErrorBanner error={loadError ?? toAppError(undefined)} onRetry={accessDenied ? undefined : refetch} />
       </div>
     )
   }
@@ -51,6 +56,7 @@ export function ContactDetailPage() {
       {archived && (
         <div className="banner banner-warning">This contact was archived on {formatDateTime(contact.archived_at)}. It is read-only until restored.</div>
       )}
+      {loadError && <ErrorBanner error={loadError} onRetry={refetch} title="Showing the last loaded version; refreshing it failed." />}
       {actionError && <ErrorBanner error={toAppError(actionError)} />}
 
       <div className="detail-grid">

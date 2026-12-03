@@ -7,7 +7,7 @@ import { StatusBadge } from '../../components/StatusBadge'
 import { formatDate, formatRelative } from '../../lib/format'
 import { ContactFilters } from './ContactFilters'
 import { filtersRefreshed, nextPage, previousPage, selectListParams, selectPageNumber } from './contactFiltersSlice'
-import { useContactStatsQuery, useListContactsQuery } from './contactsApi'
+import { contactsApi, useContactStatsQuery, useListContactsQuery } from './contactsApi'
 
 export function ContactsListPage() {
   const dispatch = useAppDispatch()
@@ -31,8 +31,17 @@ export function ContactsListPage() {
       <div className="row-between">
         <h1>Contacts</h1>
         <div className="row">
-          {/* Keyset pages follow the live order (DECISIONS 1): refresh restarts from the top. */}
-          <button type="button" className="btn btn-secondary" disabled={isFetching} onClick={() => dispatch(filtersRefreshed())}>
+          {/* Keyset pages follow the live order (DECISIONS 1): refresh restarts from the top
+              and really asks the server again (invalidation), even when already on page one. */}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isFetching}
+            onClick={() => {
+              dispatch(filtersRefreshed())
+              dispatch(contactsApi.util.invalidateTags(['ContactList', 'ContactStats']))
+            }}
+          >
             Refresh
           </button>
           <Link className="btn" to="/contacts/new">

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toAppError } from '../../api/errors'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Spinner } from '../../components/Spinner'
@@ -10,8 +10,14 @@ const TYPE_LABEL: Record<string, string> = { phone: 'Phone', email: 'Email', sms
 
 /**
  * Newest first. Each "Load older" click renders one more keyset page, and every page is
- * its own cached query. When a new interaction is logged, all pages for the contact are
- * invalidated and refetched, so the list can never show a stale head with a fresh tail.
+ * its own cached query, keyed by the cursor the page before it returned.
+ *
+ * Pages refetch independently (focus, reconnect, invalidation). If an interaction was
+ * added meanwhile, a refetched page ends somewhere else and its old `next_cursor` no longer
+ * describes where the following page starts: keeping the following pages would leave a
+ * silent gap. So whenever a page's `next_cursor` stops matching the cursor of the page
+ * after it, the later pages are dropped and "Load older" continues from the new cursor.
+ * (After a locally created interaction the page remounts on its first page.)
  */
 export function InteractionTimeline({ contactId }: { contactId: number }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null])
@@ -26,7 +32,9 @@ export function InteractionTimeline({ contactId }: { contactId: number }) {
             contactId={contactId}
             cursor={cursor}
             isLast={index === cursors.length - 1}
+            expectedNext={cursors[index + 1]}
             onLoadOlder={(next) => setCursors((c) => [...c, next])}
+            onBoundaryMoved={() => setCursors((c) => c.slice(0, index + 1))}
           />
         ))}
       </ol>
@@ -38,11 +46,19 @@ interface PageProps {
   contactId: number
   cursor: string | null
   isLast: boolean
+  /** The cursor the next rendered page was loaded with, if there is a next page. */
+  expectedNext: string | null | undefined
   onLoadOlder: (cursor: string) => void
+  onBoundaryMoved: () => void
 }
 
-function TimelinePage({ contactId, cursor, isLast, onLoadOlder }: PageProps) {
+function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, onBoundaryMoved }: PageProps) {
   const { currentData: data, error, isLoading, isFetching, refetch } = useListInteractionsQuery({ contactId, cursor })
+  const actualNext = data?.meta.next_cursor ?? null
+
+  useEffect(() => {
+    if (data && expectedNext !== undefined && expectedNext !== actualNext) onBoundaryMoved()
+  }, [data, expectedNext, actualNext, onBoundaryMoved])
   const appError = error ? toAppError(error) : null
   // Lost access (reassigned, archived, signed out): hide the history, do not keep showing it.
   const accessDenied = appError !== null && [401, 403, 404].includes(appError.status as number)

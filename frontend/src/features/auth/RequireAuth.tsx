@@ -8,15 +8,19 @@ import { useMeQuery } from './authApi'
 import { selectAuthStatus } from './authSlice'
 
 /**
- * Asks the server once who is signed in (the session cookie is HttpOnly, so the client
- * cannot know on its own), then gates the app on the answer.
+ * Asks the server who is signed in (the session cookie is HttpOnly, so the client cannot
+ * know on its own), then gates the app on the answer.
+ *
+ * The /auth/me subscription stays active while signed in, so it is revalidated on window
+ * focus and reconnect: if the shared session cookie now belongs to someone else (another
+ * tab switched accounts) or to no one, sessionListener clears the old identity's data.
  *
  * This is a UX guard only. Every permission is enforced again by the API.
  */
 export function RequireAuth({ children }: { children: ReactNode }) {
   const status = useAppSelector(selectAuthStatus)
   const location = useLocation()
-  const { error, refetch } = useMeQuery(undefined, { skip: status !== 'unknown' && status !== 'unavailable' })
+  const { error, refetch } = useMeQuery(undefined, { skip: status === 'anonymous' })
 
   if (status === 'unknown') return <Spinner label="Checking your session…" />
   if (status === 'unavailable') {

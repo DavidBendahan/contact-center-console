@@ -70,3 +70,7 @@ function defaultMessage(status: number): string {
   if (status >= 500) return 'The server had a problem. Please try again.'
   return 'The request could not be completed.'
 }
+
+/** The server's "you can no longer see or change this record" answers (403, 404). */
+export const lostAccess = (error: unknown): boolean =>
+  typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404)

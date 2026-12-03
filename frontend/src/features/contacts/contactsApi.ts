@@ -1,4 +1,6 @@
 import { baseApi } from '../../api/baseApi'
+import { lostAccess } from '../../api/errors'
+import type { AppDispatch, RootState } from '../../app/store'
 import type {
   Contact,
   ContactInput,
@@ -18,6 +20,13 @@ export function toQueryString(params: Partial<ContactListParams>): string {
   }
   const qs = query.toString()
   return qs ? `?${qs}` : ''
+}
+
+/** A 409's body carries the record as it is now. */
+function conflictCurrent(error: unknown): Contact | null {
+  if (typeof error !== 'object' || error === null || !('error' in error)) return null
+  const inner = (error as { error: { status?: unknown; data?: { current?: Contact } } }).error
+  return inner?.status === 409 && inner.data?.current ? inner.data.current : null
 }
 
 export const contactsApi = baseApi.injectEndpoints({
@@ -52,16 +61,22 @@ export const contactsApi = baseApi.injectEndpoints({
       query: ({ id, ...body }) => ({ url: `/api/contacts/${id}`, method: 'PATCH', body }),
       transformResponse: (response: Envelope<Contact>) => response.data,
       // Write the server's answer straight into the detail cache: the new version number
-      // must be what the next save sends, without waiting for a refetch.
+      // must be what the next save sends, without waiting for a refetch. On a 409 the body
+      // carries the record as it is now, so the cache learns it too ("Discard mine" then
+      // shows the same record the page shows).
       async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
         try {
           const { data } = await queryFulfilled
-          dispatch(contactsApi.util.upsertQueryData('getContact', id, data))
-        } catch {
-          // Errors (including 409 conflicts) are handled by the form that triggered the save.
+          dispatch(upsertContactIfNewer(id, data))
+        } catch (e) {
+          const current = conflictCurrent(e)
+          if (current) dispatch(upsertContactIfNewer(id, current))
         }
       },
-      invalidatesTags: ['ContactList', 'ContactStats'],
+      // Access lost (reassigned, archived): drop the cached record and history, so the page
+      // stops showing what the server just refused to let this user change.
+      invalidatesTags: (_result, error, { id }) =>
+        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats'],
     }),
 
     archiveContact: build.mutation<void, number>({
@@ -81,14 +96,14 @@ export const contactsApi = baseApi.injectEndpoints({
       async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
         try {
           const { data } = await queryFulfilled
-          dispatch(contactsApi.util.upsertQueryData('getContact', id, data))
-        } catch {
-          // Surfaced by the assignment control.
+          dispatch(upsertContactIfNewer(id, data))
+        } catch (e) {
+          const current = conflictCurrent(e)
+          if (current) dispatch(upsertContactIfNewer(id, current))
         }
       },
-      // On a 409 the record changed under us: refetch it so the control shows the truth.
       invalidatesTags: (_result, error, { id }) =>
-        error && 'status' in error && error.status === 409 ? [{ type: 'Contact', id }] : ['ContactList', 'ContactStats'],
+        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats'],
     }),
   }),
 })
@@ -103,3 +118,16 @@ export const {
   useRestoreContactMutation,
   useAssignContactMutation,
 } = contactsApi
+
+/**
+ * Put a contact into the detail cache unless the cache already holds a newer version.
+ * Two mutations (an edit and a reassignment) can answer out of order; without this check
+ * the older answer, arriving last, would overwrite the newer record.
+ */
+export function upsertContactIfNewer(id: number, contact: Contact) {
+  return (dispatch: AppDispatch, getState: () => RootState) => {
+    const cached = contactsApi.endpoints.getContact.select(id)(getState()).data
+    if (cached && cached.version > contact.version) return Promise.resolve()
+    return dispatch(contactsApi.util.upsertQueryData('getContact', id, contact))
+  }
+}

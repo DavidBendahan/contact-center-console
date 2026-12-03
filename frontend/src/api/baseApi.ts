@@ -26,12 +26,15 @@ const rawBaseQuery = fetchBaseQuery({
 
 let csrfInFlight: Promise<void> | null = null
 
+export const CSRF_TIMEOUT_MS = 10_000
+
 /**
  * Fetch a fresh CSRF cookie (before login, and after a 419). Concurrent callers share one
- * request, and a failed refresh rejects instead of pretending to have worked.
+ * request, a failed refresh rejects instead of pretending to have worked, and a refresh
+ * that hangs is aborted after `timeoutMs` so login and retried requests cannot wait forever.
  */
-export function ensureCsrfCookie(): Promise<void> {
-  csrfInFlight ??= fetch(`${API_BASE}/sanctum/csrf-cookie`, { credentials: 'include' })
+export function ensureCsrfCookie(timeoutMs: number = CSRF_TIMEOUT_MS): Promise<void> {
+  csrfInFlight ??= fetch(`${API_BASE}/sanctum/csrf-cookie`, { credentials: 'include', signal: AbortSignal.timeout(timeoutMs) })
     .then((response) => {
       if (!response.ok) throw new Error(`CSRF refresh failed with ${response.status}`)
     })

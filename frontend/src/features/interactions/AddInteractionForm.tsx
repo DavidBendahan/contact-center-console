@@ -1,15 +1,28 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { INTERACTION_TYPES, type InteractionType } from '../../api/types'
+import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { newIdempotencyKey } from '../../lib/idempotency'
+import { selectCurrentUser } from '../auth/authSlice'
+import {
+  attemptConfirmed,
+  attemptRejected,
+  attemptStarted,
+  attemptUnconfirmed,
+  draftDiscarded,
+  draftEdited,
+  draftId,
+  selectDraft,
+} from './interactionDraftsSlice'
 import { useCreateInteractionMutation } from './interactionsApi'
 
 const TYPE_LABEL: Record<InteractionType, string> = { phone: 'Phone call', email: 'Email', sms: 'SMS', chat: 'Chat' }
 
 /**
  * A failure is "unconfirmed" when the server may have saved the interaction and only the
- * answer was lost: a dropped connection, a timeout, a 5xx. A 4xx is a definite "no".
+ * answer was lost: a dropped connection, a timeout, a 5xx. A 4xx is a definite "no" for
+ * that attempt (and only that attempt).
  */
 function isUnconfirmed(error: AppError): boolean {
   return error.status === 'NETWORK' || error.status === 'UNKNOWN' || (typeof error.status === 'number' && error.status >= 500)
@@ -24,45 +37,41 @@ interface Props {
 /**
  * Retry safety, client half (server half: DECISIONS 3).
  *
- * One idempotency key per draft. It is created on the first submit and reused for every
- * retry of that same draft, so "Try again" after a timeout can never log the call twice.
+ * The draft, its idempotency key and whether a save is unconfirmed live in the store
+ * (interactionDraftsSlice), so they survive this component unmounting.
  *
- * - While a save is in flight, the draft is frozen: nothing typed can be lost or change
- *   what the retry would send.
- * - After an *unconfirmed* failure the draft stays locked to its key. The agent can retry
- *   (safe: the server answers with the original if it had saved it) or explicitly discard.
- *   Editing it into a new note with a new key could log the same call twice.
- * - After a *definite* rejection (validation), the agent edits and resubmits; that is a
- *   new request, so it gets a new key.
+ * - One key per logical submission: created on the first submit, reused by every retry.
+ * - While a save is in flight, the draft is frozen.
+ * - Once any attempt is unconfirmed, the draft stays locked to its key until a save is
+ *   confirmed or the agent explicitly discards it, whatever later attempts answer. Editing
+ *   it into a new note with a new key could log the same call twice.
+ * - After a definite rejection with nothing unconfirmed (validation), the agent edits and
+ *   resubmits; that is a new request, so it gets a new key.
  */
 export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
-  const [type, setType] = useState<InteractionType>('phone')
-  const [note, setNote] = useState('')
-  const keyRef = useRef<string | null>(null)
-  const [createInteraction, { isLoading, error, reset }] = useCreateInteractionMutation()
+  const dispatch = useAppDispatch()
+  const user = useAppSelector(selectCurrentUser)
+  const id = draftId(user?.id, contactId)
+  const draft = useAppSelector((state) => selectDraft(state, id))
+  const [createInteraction, { isLoading, error }] = useCreateInteractionMutation()
   const [saved, setSaved] = useState<'created' | 'replayed' | null>(null)
 
+  const locked = isLoading || draft.uncertain
   const appError = error ? toAppError(error) : null
-  const unconfirmed = appError !== null && isUnconfirmed(appError)
-  const locked = isLoading || unconfirmed
-
-  function edited() {
-    keyRef.current = null
-    setSaved(null)
-    if (error) reset()
-  }
 
   async function submit() {
     if (isLoading) return // a double click while in flight is ignored outright
-    keyRef.current ??= newIdempotencyKey()
+    const key = draft.key ?? newIdempotencyKey()
+    dispatch(attemptStarted({ id, key }))
+    setSaved(null)
     try {
-      const result = await createInteraction({ contactId, type, note: note.trim(), idempotencyKey: keyRef.current }).unwrap()
-      keyRef.current = null
-      setNote('')
+      const result = await createInteraction({ contactId, type: draft.type, note: draft.note.trim(), idempotencyKey: key }).unwrap()
+      dispatch(attemptConfirmed({ id }))
       setSaved(result.replayed ? 'replayed' : 'created')
       onSaved?.()
-    } catch {
-      // Keep the key: the next attempt is a retry of the same draft.
+    } catch (e) {
+      const failure = toAppError(e)
+      dispatch(isUnconfirmed(failure) ? attemptUnconfirmed({ id, message: failure.message }) : attemptRejected({ id, message: failure.message }))
     }
   }
 
@@ -71,11 +80,9 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
     void submit()
   }
 
-  function discard() {
-    keyRef.current = null
-    setNote('')
+  function edit(change: { type?: InteractionType; note?: string }) {
     setSaved(null)
-    reset()
+    dispatch(draftEdited({ id, ...change }))
   }
 
   const noteError = appError?.fieldErrors.note?.[0]
@@ -84,35 +91,34 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
     <form className="card stack-sm" onSubmit={onSubmit} aria-label="Add interaction">
       <h3>Log an interaction</h3>
 
-      {appError && unconfirmed && (
+      {draft.uncertain && (
         <div className="banner banner-warning" role="alert">
           <div className="stack-sm">
             <strong>We could not confirm this was saved.</strong>
             <span>
-              {appError.message} Retrying is safe: if it was saved, it will not be logged twice. Your note is kept until you
-              retry or discard it.
+              {draft.lastError} Retrying is safe: if it was saved, it will not be logged twice. Your note is kept until you retry
+              or discard it.
             </span>
             <div className="row">
               <button type="button" className="btn" onClick={() => void submit()} disabled={isLoading}>
                 {isLoading ? 'Retrying…' : 'Retry'}
               </button>
-              <button type="button" className="btn btn-secondary" onClick={discard} disabled={isLoading}>
+              <button type="button" className="btn btn-secondary" onClick={() => dispatch(draftDiscarded({ id }))} disabled={isLoading}>
                 Discard draft
               </button>
             </div>
           </div>
         </div>
       )}
-      {appError && !unconfirmed && !noteError && <ErrorBanner error={appError} title="Not saved." />}
+      {!draft.uncertain && draft.lastError && !noteError && (
+        <ErrorBanner error={appError ?? { status: 'UNKNOWN', code: 'unknown', message: draft.lastError, fieldErrors: {} }} title="Not saved." />
+      )}
 
       <div className="row">
         <select
           aria-label="Interaction type"
-          value={type}
-          onChange={(e) => {
-            setType(e.target.value as InteractionType)
-            edited()
-          }}
+          value={draft.type}
+          onChange={(e) => edit({ type: e.target.value as InteractionType })}
           disabled={disabled || locked}
         >
           {INTERACTION_TYPES.map((t) => (
@@ -127,12 +133,9 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         placeholder="What happened?"
         rows={3}
         maxLength={5000}
-        value={note}
+        value={draft.note}
         disabled={disabled || locked}
-        onChange={(e) => {
-          setNote(e.target.value)
-          edited()
-        }}
+        onChange={(e) => edit({ note: e.target.value })}
       />
       {noteError && <span className="field-error">{noteError}</span>}
       <div className="row-between">
@@ -140,8 +143,8 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           {saved === 'created' && 'Saved.'}
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
         </span>
-        {!unconfirmed && (
-          <button type="submit" className="btn" disabled={disabled || isLoading || note.trim() === ''}>
+        {!draft.uncertain && (
+          <button type="submit" className="btn" disabled={disabled || isLoading || draft.note.trim() === ''}>
             {isLoading ? 'Saving…' : 'Add interaction'}
           </button>
         )}

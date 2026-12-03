@@ -42,8 +42,15 @@ const authSlice = createSlice({
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
         // A cancelled/condition-skipped request is not an answer from the server.
         if (action.meta.condition) return
-        state.user = null
-        state.status = action.payload?.status === 401 ? 'anonymous' : 'unavailable'
+        if (action.payload?.status === 401) {
+          state.user = null
+          state.status = 'anonymous'
+        } else if (state.status !== 'authenticated') {
+          // A background revalidation (focus, another tab) that fails for network reasons
+          // keeps the current session; only a first check that fails shows "unavailable".
+          state.user = null
+          state.status = 'unavailable'
+        }
       })
       .addMatcher(authApi.endpoints.login.matchFulfilled, (state, { payload }) => {
         state.user = payload

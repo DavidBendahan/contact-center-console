@@ -1,4 +1,5 @@
 import { screen } from '@testing-library/react'
+import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
@@ -67,5 +68,70 @@ describe('AddInteractionForm', () => {
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
 
     expect(keys[1]).not.toBe(keys[0])
+  })
+
+  it('stays locked after an unconfirmed save even if the next attempt is rejected (429), until a confirmed replay', async () => {
+    const saved = new Map<string, typeof interaction>()
+    const keys: string[] = []
+    server.use(
+      http.post(`${API}/api/contacts/7/interactions`, ({ request }) => {
+        const key = request.headers.get('Idempotency-Key') ?? ''
+        keys.push(key)
+        if (keys.length === 1) {
+          saved.set(key, interaction)
+          return HttpResponse.error() // committed, answer lost
+        }
+        if (keys.length === 2) {
+          return HttpResponse.json({ message: 'Too many requests. Please slow down.', code: 'too_many_requests' }, { status: 429 })
+        }
+        return HttpResponse.json({ data: saved.get(key) }, { status: 200, headers: { 'Idempotent-Replayed': 'true' } })
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<AddInteractionForm contactId={7} />)
+
+    await user.type(screen.getByLabelText('Note'), 'Called back')
+    await user.click(screen.getByRole('button', { name: 'Add interaction' }))
+    await user.click(await screen.findByRole('button', { name: 'Retry' }))
+
+    // The 429 says nothing about the first attempt: the draft must stay locked to its key.
+    expect(await screen.findByText(/Too many requests/)).toBeInTheDocument()
+    expect(screen.getByText('We could not confirm this was saved.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Note')).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Add interaction' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/already been recorded; no duplicate/)).toBeInTheDocument()
+    expect(new Set(keys).size).toBe(1) // one logical submission, one key, three attempts
+    expect(saved.size).toBe(1)
+  })
+
+  it('keeps an unconfirmed draft when the form is unmounted and shown again', async () => {
+    server.use(http.post(`${API}/api/contacts/7/interactions`, () => HttpResponse.error()))
+    function Toggle() {
+      const [shown, setShown] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setShown((v) => !v)}>
+            toggle
+          </button>
+          {shown && <AddInteractionForm contactId={7} />}
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    renderWithApp(<Toggle />)
+
+    await user.type(screen.getByLabelText('Note'), 'Promised a refund')
+    await user.click(screen.getByRole('button', { name: 'Add interaction' }))
+    await screen.findByText('We could not confirm this was saved.')
+
+    await user.click(screen.getByRole('button', { name: 'toggle' })) // e.g. the page re-rendered without the form
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'toggle' }))
+
+    expect(screen.getByLabelText('Note')).toHaveValue('Promised a refund')
+    expect(screen.getByLabelText('Note')).toBeDisabled()
+    expect(screen.getByText('We could not confirm this was saved.')).toBeInTheDocument()
   })
 })

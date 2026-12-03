@@ -1,9 +1,13 @@
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { RootState } from './store'
 import { makeStore } from './store'
-import { contactsApi } from '../features/contacts/contactsApi'
-import { agentUser } from '../test/render'
+import { ensureCsrfCookie } from '../api/baseApi'
+import { authApi } from '../features/auth/authApi'
+import { contactsApi, upsertContactIfNewer } from '../features/contacts/contactsApi'
+import { attemptUnconfirmed, draftEdited } from '../features/interactions/interactionDraftsSlice'
+import { agentUser, teamLeadUser } from '../test/render'
+import type { Contact } from '../api/types'
 import { API, server } from '../test/server'
 
 describe('session changes', () => {
@@ -27,5 +31,59 @@ describe('session changes', () => {
 
     expect(store.getState().auth.status).toBe('anonymous')
     expect(JSON.stringify(store.getState().api.queries)).not.toContain('Secret Customer')
+  })
+
+  it('clears the previous identity when /auth/me now answers with someone else (another tab switched accounts)', async () => {
+    let me = agentUser
+    server.use(
+      http.get(`${API}/api/auth/me`, () => HttpResponse.json({ data: me })),
+      http.get(`${API}/api/contacts`, () =>
+        HttpResponse.json({ data: [{ id: 1, name: 'Agent Only Customer' }], meta: { next_cursor: null, per_page: 25 } }),
+      ),
+    )
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    await store.dispatch(contactsApi.endpoints.listContacts.initiate({ sort: 'created_at', direction: 'desc' }))
+    store.dispatch(draftEdited({ id: `${agentUser.id}:1`, note: 'agent draft' }))
+    store.dispatch(attemptUnconfirmed({ id: `${agentUser.id}:1`, message: 'lost' }))
+
+    me = teamLeadUser // the shared session cookie now belongs to the team lead
+    await store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
+
+    expect(store.getState().auth.user?.id).toBe(teamLeadUser.id)
+    expect(JSON.stringify(store.getState().api.queries)).not.toContain('Agent Only Customer')
+    expect(store.getState().interactionDrafts).toEqual({})
+  })
+
+  it('a background /auth/me that fails for network reasons does not sign the user out', async () => {
+    server.use(http.get(`${API}/api/auth/me`, () => HttpResponse.error()))
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+
+    await store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
+
+    expect(store.getState().auth).toEqual({ user: agentUser, status: 'authenticated' })
+  })
+})
+
+describe('request robustness', () => {
+  it('a CSRF refresh that never answers is aborted instead of hanging login', async () => {
+    server.use(
+      http.get(`${API}/sanctum/csrf-cookie`, async () => {
+        await delay('infinite')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    await expect(ensureCsrfCookie(50)).rejects.toThrow()
+  })
+
+  it('an older contact version arriving late never replaces a newer one in the cache', async () => {
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const contact = { id: 7, name: 'Dana Levi', version: 5 } as Contact
+
+    await store.dispatch(upsertContactIfNewer(7, contact))
+    await store.dispatch(upsertContactIfNewer(7, { ...contact, name: 'Stale', version: 4 }))
+    expect(contactsApi.endpoints.getContact.select(7)(store.getState()).data?.name).toBe('Dana Levi')
+
+    await store.dispatch(upsertContactIfNewer(7, { ...contact, name: 'Newer', version: 6 }))
+    expect(contactsApi.endpoints.getContact.select(7)(store.getState()).data?.name).toBe('Newer')
   })
 })

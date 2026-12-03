@@ -3,22 +3,58 @@ import { baseApi } from '../api/baseApi'
 import { authApi } from '../features/auth/authApi'
 import { sessionExpired } from '../features/auth/sessionEvents'
 import { filtersRefreshed, filtersReset } from '../features/contacts/contactFiltersSlice'
+import { draftsCleared } from '../features/interactions/interactionDraftsSlice'
 import { interactionsApi } from '../features/interactions/interactionsApi'
+import type { RootState } from './store'
 
 /**
- * Whenever the signed-in identity changes (session expired, logout, a new login), drop
- * every cached API response and the list filters. Otherwise the next person to sign in
- * at the same desk could briefly see the previous agent's contacts while fresh data loads.
+ * Whenever the signed-in identity changes, drop every cached API response, the list
+ * filters and any interaction drafts. Otherwise the next person at the same desk (or the
+ * same person after switching accounts in another tab) could see the previous identity's
+ * contacts while fresh data loads, or submit a draft under the wrong name.
+ *
+ * "Identity changed" is detected from the auth state itself, not from a list of actions,
+ * so every path is covered: session expiry (401), logout, login as someone else, and an
+ * /auth/me revalidation (on tab focus, or a message from another tab: identitySync.ts)
+ * that answers with a different user or with "signed out".
+ *
+ * resetApiState also aborts requests still in flight, so a late response for the old
+ * identity cannot repopulate the cache.
  */
 export const sessionListener = createListenerMiddleware()
 
+const userId = (state: unknown) => (state as RootState).auth.user?.id ?? null
+
 sessionListener.startListening({
-  matcher: isAnyOf(sessionExpired, authApi.endpoints.logout.matchFulfilled, authApi.endpoints.login.matchFulfilled),
+  predicate: (_action, current, previous) => {
+    const before = userId(previous)
+    return before !== null && before !== userId(current)
+  },
   effect: (_action, api) => {
     api.dispatch(baseApi.util.resetApiState())
     api.dispatch(filtersReset())
+    api.dispatch(draftsCleared())
   },
 })
+
+/** Tell other tabs of this app that the identity changed, so they revalidate theirs. */
+export const broadcastListener = createListenerMiddleware()
+
+broadcastListener.startListening({
+  matcher: isAnyOf(authApi.endpoints.login.matchFulfilled, authApi.endpoints.logout.matchFulfilled, sessionExpired),
+  effect: () => {
+    announceIdentityChange()
+  },
+})
+
+export const IDENTITY_CHANNEL = 'contact-center-identity'
+
+function announceIdentityChange() {
+  if (typeof BroadcastChannel === 'undefined') return
+  const channel = new BroadcastChannel(IDENTITY_CHANNEL)
+  channel.postMessage('identity-changed')
+  channel.close()
+}
 
 /**
  * Logging an interaction moves that contact to the top of the default sort, so cursors

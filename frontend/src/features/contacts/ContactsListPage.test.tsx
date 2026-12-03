@@ -1,0 +1,38 @@
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { describe, expect, it } from 'vitest'
+import type { Contact } from '../../api/types'
+import { API, server } from '../../test/server'
+import { renderWithApp } from '../../test/render'
+import { ContactsListPage } from './ContactsListPage'
+
+const row = (id: number, name: string): Contact => ({
+  id, name, email: null, phone: null, company: null, status: 'active', assigned_agent_id: 2,
+  assigned_agent: { id: 2, name: 'Noa Cohen' }, version: 1, last_interaction_at: null, archived_at: null,
+  created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+})
+
+describe('ContactsListPage', () => {
+  it('Refresh on page one asks the server again and shows what changed', async () => {
+    let rows = [row(1, 'Dana Levi')]
+    let listRequests = 0
+    server.use(
+      http.get(`${API}/api/contacts`, () => {
+        listRequests++
+        return HttpResponse.json({ data: rows, meta: { next_cursor: null, per_page: 25 } })
+      }),
+      http.get(`${API}/api/contacts/stats`, () => HttpResponse.json({ data: { new: 0, active: rows.length, pending: 0, resolved: 0 } })),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactsListPage />)
+    expect(await screen.findByText('Dana Levi')).toBeInTheDocument()
+    const before = listRequests
+
+    rows = [row(2, 'Omer Katz'), row(1, 'Dana Levi')] // someone else's change, server side
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByText('Omer Katz')).toBeInTheDocument()
+    expect(listRequests).toBe(before + 1)
+  })
+})

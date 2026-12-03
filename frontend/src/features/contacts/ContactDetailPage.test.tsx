@@ -6,6 +6,7 @@ import type { Contact } from '../../api/types'
 import { API, server } from '../../test/server'
 import { renderWithApp } from '../../test/render'
 import { ContactDetailPage } from './ContactDetailPage'
+import { contactsApi } from './contactsApi'
 
 const base: Contact = {
   id: 7,
@@ -87,5 +88,54 @@ describe('ContactDetailPage editing', () => {
     expect(alert).toHaveTextContent('Not found.')
     expect(alert).toHaveTextContent('req-123')
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+  })
+
+  it('when a save says the contact is gone (reassigned meanwhile), the page stops showing it', async () => {
+    let reassigned = false
+    server.use(
+      http.get(`${API}/api/contacts/7`, () =>
+        reassigned ? HttpResponse.json({ message: 'Not found.', code: 'not_found' }, { status: 404 }) : HttpResponse.json({ data: base }),
+      ),
+      http.get(`${API}/api/contacts/7/interactions`, () =>
+        reassigned
+          ? HttpResponse.json({ message: 'Not found.', code: 'not_found' }, { status: 404 })
+          : HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } }),
+      ),
+      http.patch(`${API}/api/contacts/7`, () => {
+        reassigned = true
+        return HttpResponse.json({ message: 'Not found.', code: 'not_found' }, { status: 404 })
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.selectOptions(screen.getByLabelText('Status'), 'pending')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByRole('link', { name: '← Back to contacts' })).toBeInTheDocument()
+    await screen.findByText('Not found.')
+    expect(screen.queryByText('dana@example.com')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
+  })
+
+  it('a transient failure refreshing the contact keeps it, and the interaction form, on screen', async () => {
+    let failing = false
+    server.use(
+      http.get(`${API}/api/contacts/7`, () =>
+        failing ? HttpResponse.json({ message: 'Server error.', code: 'server_error' }, { status: 500 }) : HttpResponse.json({ data: base }),
+      ),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    const { store } = renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.type(await screen.findByLabelText('Note'), 'Half-written note')
+
+    failing = true
+    store.dispatch(contactsApi.util.invalidateTags([{ type: 'Contact', id: 7 }])) // e.g. refetch on window focus
+
+    expect(await screen.findByText(/refreshing it failed/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Dana Levi' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Note')).toHaveValue('Half-written note')
   })
 })
