@@ -22,6 +22,13 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
+        // All or nothing: a seed that fails halfway must not leave users behind, because the
+        // container bootstrap treats "users exist" as "already seeded".
+        DB::transaction(fn () => $this->seed());
+    }
+
+    private function seed(): void
+    {
         $faker = fake();
         $faker->seed(20261203); // deterministic, so screenshots and demo steps are repeatable
         $password = Hash::make(self::PASSWORD);

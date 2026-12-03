@@ -35,11 +35,16 @@ class GenerateVolumeCommand extends Command
         $contacts = (int) $this->option('contacts');
         $interactions = (int) $this->option('interactions');
         $batch = (int) $this->option('batch');
+        if ($contacts < 1 || $interactions < 0 || $batch < 1 || $batch > 20000) {
+            $this->error('--contacts must be >= 1, --interactions >= 0, and --batch between 1 and 20000.');
+
+            return self::FAILURE;
+        }
         $statuses = ['new', 'active', 'pending', 'resolved'];
         $types = ['phone', 'email', 'sms', 'chat'];
         $now = time();
 
-        $startId = (int) DB::table('contacts')->max('id') + 1;
+        $before = (int) DB::table('contacts')->max('id');
         $bar = $this->output->createProgressBar($contacts + $interactions);
 
         for ($done = 0; $done < $contacts; $done += $batch) {
@@ -59,7 +64,9 @@ class GenerateVolumeCommand extends Command
             $bar->advance(count($rows));
         }
 
-        $endId = $startId + $contacts - 1;
+        // The ids actually inserted (not assumed contiguous from max+1: auto-increment gaps exist).
+        $startId = (int) DB::table('contacts')->where('id', '>', $before)->min('id');
+        $endId = (int) DB::table('contacts')->max('id');
         for ($done = 0; $done < $interactions; $done += $batch) {
             $rows = [];
             for ($i = 0; $i < min($batch, $interactions - $done); $i++) {

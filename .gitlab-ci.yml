@@ -39,10 +39,18 @@ variables:
 .backend:
   image: php:8.3-cli-alpine
   before_script:
-    # pdo_mysql is compiled from the PHP source bundled in the image, which needs phpize's toolchain.
+    # Same extensions as the Docker image (pdo_mysql and phpredis, checksum-verified), so the
+    # tests exercise the real Redis client rather than passing because it is missing.
     - apk add --no-cache git unzip $PHPIZE_DEPS > /dev/null
-    - docker-php-ext-install pdo_mysql > /dev/null
-    - curl -fsSL https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+    - docker-php-source extract && mkdir -p /usr/src/php/ext/redis
+    - curl -fsSL -o /tmp/phpredis.tgz https://pecl.php.net/get/redis-6.3.0.tgz
+    - echo "0d5141f634bd1db6c1ddcda053d25ecf2c4fc1c395430d534fd3f8d51dd7f0b5  /tmp/phpredis.tgz" | sha256sum -c -
+    - tar xzf /tmp/phpredis.tgz --strip-components=1 -C /usr/src/php/ext/redis
+    - docker-php-ext-install pdo_mysql redis > /dev/null
+    # Composer installer verified against its published signature before it is executed.
+    - curl -fsSL -o composer-setup.php https://getcomposer.org/installer
+    - php -r "if (hash_file('sha384', 'composer-setup.php') !== trim(file_get_contents('https://composer.github.io/installer.sig'))) { fwrite(STDERR, 'Composer installer signature mismatch'); exit(1); }"
+    - php composer-setup.php --install-dir=/usr/local/bin --filename=composer --quiet && rm composer-setup.php
     - cd backend
 
 backend:install:
@@ -83,6 +91,8 @@ backend:test:
   services:
     - name: mysql:8.4
       alias: mysql
+    - name: redis:7-alpine
+      alias: redis
   variables:
     MYSQL_DATABASE: contact_center_test
     MYSQL_USER: app
@@ -91,6 +101,7 @@ backend:test:
     DB_HOST: mysql
     DB_USERNAME: app
     DB_PASSWORD: secret
+    REDIS_HOST: redis
   script:
     - cp .env.example .env && php artisan key:generate --force
     # Bounded wait: a MySQL service that never comes up fails the job in ~2 minutes, not at the job timeout.
@@ -149,7 +160,8 @@ frontend:test:
 frontend:build:
   extends: .frontend
   stage: build
-  needs: [frontend:install, frontend:typecheck, frontend:test]
+  # Builds only from code that passed every check.
+  needs: [frontend:install, frontend:typecheck, frontend:lint, frontend:test]
   script:
     - npm run build
   artifacts:

@@ -129,4 +129,29 @@ class ContactListTest extends TestCase
         sort($expected);
         $this->assertSame($expected, $ids, "Unexpected result for {$url}");
     }
+
+    /**
+     * Keyset pages follow the live order; they are not a snapshot. Documented behaviour
+     * (DECISIONS 1): a contact that moves above the cursor between page loads is not shown
+     * on the next page (the Refresh button restarts from the top), and no row is ever shown
+     * twice.
+     */
+    public function test_pages_follow_the_live_order_without_ever_repeating_a_row(): void
+    {
+        $this->actingAsTeamLead();
+        for ($i = 1; $i <= 6; $i++) {
+            Contact::factory()->create()->forceFill(['last_interaction_at' => Carbon::parse('2026-11-01')->addDays(10 - $i)])->save();
+        }
+        $all = Contact::orderByDesc('last_interaction_at')->pluck('id')->all();
+
+        $first = $this->getJson('/api/contacts?per_page=3');
+        $moved = $all[4]; // on page two; gets a new interaction while page one is on screen
+        Contact::whereKey($moved)->update(['last_interaction_at' => '2026-12-01 00:00:00']);
+        $second = $this->getJson('/api/contacts?per_page=3&cursor='.urlencode((string) $first->json('meta.next_cursor')));
+
+        $seen = [...collect($first->json('data'))->pluck('id'), ...collect($second->json('data'))->pluck('id')];
+        $this->assertSame($seen, array_values(array_unique($seen)), 'a row was shown twice');
+        $this->assertNotContains($moved, $seen, 'the moved row is expected above the cursor, reachable via Refresh');
+        $this->assertSame($moved, $this->getJson('/api/contacts?per_page=3')->json('data.0.id'));
+    }
 }

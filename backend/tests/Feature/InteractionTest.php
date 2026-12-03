@@ -35,15 +35,20 @@ class InteractionTest extends TestCase
     public function test_an_agent_adds_an_interaction_and_the_contact_list_order_follows(): void
     {
         Carbon::setTestNow('2026-12-03 10:00:00');
+        $older = Contact::factory()->create(['assigned_agent_id' => $this->agent->id]);
+        $this->contact->forceFill(['last_interaction_at' => '2026-12-01 09:00:00'])->save();
+        $older->forceFill(['last_interaction_at' => '2026-11-01 09:00:00'])->save();
+        $order = fn () => collect($this->getJson('/api/contacts?sort=last_interaction_at&direction=desc')->json('data'))->pluck('id')->all();
+        $this->assertSame([$this->contact->id, $older->id], $order());
 
-        $this->postInteraction(['type' => 'phone', 'note' => 'Called about invoice'], (string) Str::uuid())
+        $this->postJson("/api/contacts/{$older->id}/interactions", ['type' => 'phone', 'note' => 'Called about invoice'], ['Idempotency-Key' => (string) Str::uuid()])
             ->assertCreated()
             ->assertHeader('Idempotent-Replayed', 'false')
-            ->assertJsonPath('data.type', 'phone')
             ->assertJsonPath('data.created_by.id', $this->agent->id)
             ->assertJsonPath('data.timestamp', '2026-12-03T10:00:00Z');
 
-        $this->assertSame('2026-12-03 10:00:00', $this->contact->fresh()->last_interaction_at?->toDateTimeString());
+        // The list itself, not just the column, now puts the contact just called first.
+        $this->assertSame([$older->id, $this->contact->id], $order());
     }
 
     public function test_a_retried_request_with_the_same_key_does_not_create_a_duplicate(): void
