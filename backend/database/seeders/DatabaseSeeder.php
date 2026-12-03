@@ -106,9 +106,9 @@ class DatabaseSeeder extends Seeder
                 'Texted the courier tracking link.',
             ],
             'chat' => [
-                'Chat: asked how to export reports; shared the docs link.',
-                'Chat: reported a delivery delay; shared the new ETA.',
-                'Chat: asked to change the billing address; updated.',
+                'Asked how to export reports; shared the docs link.',
+                'Reported a delivery delay; shared the new ETA.',
+                'Asked to change the billing address; updated it.',
             ],
         ];
 
