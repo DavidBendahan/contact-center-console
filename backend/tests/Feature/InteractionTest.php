@@ -1,0 +1,125 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contact;
+use App\Models\Interaction;
+use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use Tests\TestCase;
+
+class InteractionTest extends TestCase
+{
+    private User $agent;
+
+    private Contact $contact;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->agent = User::factory()->create();
+        $this->contact = Contact::factory()->create(['assigned_agent_id' => $this->agent->id]);
+        $this->actingAsAgent($this->agent);
+    }
+
+    private function postInteraction(array $body, ?string $key): TestResponse
+    {
+        return $this->postJson("/api/contacts/{$this->contact->id}/interactions", $body, $key ? ['Idempotency-Key' => $key] : []);
+    }
+
+    public function test_an_agent_adds_an_interaction_and_the_contact_list_order_follows(): void
+    {
+        Carbon::setTestNow('2026-12-03 10:00:00');
+
+        $this->postInteraction(['type' => 'phone', 'note' => 'Called about invoice'], (string) Str::uuid())
+            ->assertCreated()
+            ->assertHeader('Idempotent-Replayed', 'false')
+            ->assertJsonPath('data.type', 'phone')
+            ->assertJsonPath('data.created_by.id', $this->agent->id)
+            ->assertJsonPath('data.timestamp', '2026-12-03T10:00:00Z');
+
+        $this->assertSame('2026-12-03 10:00:00', $this->contact->fresh()->last_interaction_at?->toDateTimeString());
+    }
+
+    public function test_a_retried_request_with_the_same_key_does_not_create_a_duplicate(): void
+    {
+        $key = (string) Str::uuid();
+        $body = ['type' => 'email', 'note' => 'Sent the quote'];
+
+        $first = $this->postInteraction($body, $key)->assertCreated();
+        $retry = $this->postInteraction($body, $key)->assertOk()->assertHeader('Idempotent-Replayed', 'true');
+
+        $this->assertSame($first->json('data.id'), $retry->json('data.id'));
+        $this->assertSame(1, Interaction::where('contact_id', $this->contact->id)->count());
+    }
+
+    public function test_two_genuinely_identical_interactions_with_different_keys_are_both_kept(): void
+    {
+        $body = ['type' => 'phone', 'note' => 'No answer'];
+        $this->postInteraction($body, (string) Str::uuid())->assertCreated();
+        $this->postInteraction($body, (string) Str::uuid())->assertCreated();
+
+        $this->assertSame(2, Interaction::where('contact_id', $this->contact->id)->count());
+    }
+
+    public function test_reusing_a_key_for_a_different_interaction_is_refused(): void
+    {
+        $key = (string) Str::uuid();
+        $this->postInteraction(['type' => 'phone', 'note' => 'First'], $key)->assertCreated();
+
+        $this->postInteraction(['type' => 'phone', 'note' => 'Something else'], $key)
+            ->assertStatus(422)->assertJsonPath('code', 'idempotency_key_reused');
+        $this->assertSame(1, Interaction::count());
+    }
+
+    public function test_the_key_is_required_and_must_be_a_uuid(): void
+    {
+        $this->postInteraction(['type' => 'phone', 'note' => 'x'], null)->assertStatus(422)->assertJsonValidationErrors('idempotency_key');
+        $this->postInteraction(['type' => 'phone', 'note' => 'x'], 'not-a-uuid')->assertStatus(422)->assertJsonValidationErrors('idempotency_key');
+        $this->postInteraction(['type' => 'fax', 'note' => ''], (string) Str::uuid())->assertStatus(422)->assertJsonValidationErrors(['type', 'note']);
+        $this->assertSame(0, Interaction::count());
+    }
+
+    /** The guarantee holds even if two copies of a request race past the application check. */
+    public function test_the_database_enforces_one_interaction_per_key(): void
+    {
+        $key = (string) Str::uuid();
+        Interaction::factory()->create(['contact_id' => $this->contact->id, 'idempotency_key' => $key, 'created_by' => $this->agent->id]);
+
+        $this->expectException(UniqueConstraintViolationException::class);
+        Interaction::factory()->create(['contact_id' => $this->contact->id, 'idempotency_key' => $key, 'created_by' => $this->agent->id]);
+    }
+
+    public function test_a_backdated_interaction_does_not_move_last_interaction_at_backwards(): void
+    {
+        $this->postInteraction(['type' => 'chat', 'note' => 'Recent', 'timestamp' => '2026-11-30T09:00:00Z'], (string) Str::uuid())->assertCreated();
+        $this->postInteraction(['type' => 'phone', 'note' => 'Logged late', 'timestamp' => '2026-11-01T09:00:00Z'], (string) Str::uuid())->assertCreated();
+
+        $this->assertSame('2026-11-30 09:00:00', $this->contact->fresh()->last_interaction_at?->toDateTimeString());
+    }
+
+    public function test_logging_an_interaction_does_not_cause_an_edit_conflict(): void
+    {
+        $this->postInteraction(['type' => 'sms', 'note' => 'Reminder'], (string) Str::uuid())->assertCreated();
+
+        // The agent's open edit form still holds version 1 and must still save.
+        $this->patchJson("/api/contacts/{$this->contact->id}", ['version' => 1, 'status' => 'active'])->assertOk();
+    }
+
+    public function test_the_timeline_is_newest_first_and_paginates(): void
+    {
+        foreach (['2026-10-01', '2026-12-01', '2026-11-01'] as $i => $day) {
+            Interaction::factory()->create(['contact_id' => $this->contact->id, 'occurred_at' => $day, 'note' => "n{$i}", 'created_by' => $this->agent->id]);
+        }
+
+        $first = $this->getJson("/api/contacts/{$this->contact->id}/interactions?per_page=2")->assertOk();
+        $this->assertSame(['n1', 'n2'], collect($first->json('data'))->pluck('note')->all());
+
+        $second = $this->getJson("/api/contacts/{$this->contact->id}/interactions?per_page=2&cursor=".urlencode($first->json('meta.next_cursor')));
+        $this->assertSame(['n0'], collect($second->json('data'))->pluck('note')->all());
+        $this->assertNull($second->json('meta.next_cursor'));
+    }
+}
