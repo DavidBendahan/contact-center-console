@@ -24,10 +24,11 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // The failover stores (config/cache.php) skip a store that just failed instead of
-        // waiting for its timeout on every call. See CircuitBreakingFailoverStore.
+        // 'failover_breaker' (config/cache.php): Laravel's failover driver, but a store that just
+        // failed is skipped instead of waiting for its timeout on every call. A separate driver
+        // name, so Laravel's own 'failover' driver keeps its stock behaviour.
         $this->app->booting(function (): void {
-            Cache::extend('failover', function ($app, array $config) {
+            Cache::extend('failover_breaker', function ($app, array $config) {
                 $manager = $this->app->make(CacheManager::class);
 
                 return $manager->repository(

@@ -1,6 +1,7 @@
 import { combineReducers, configureStore } from '@reduxjs/toolkit'
 import { baseApi } from '../api/baseApi'
 import authReducer from '../features/auth/authSlice'
+import contactAccessReducer from '../features/contacts/contactAccessSlice'
 import contactFiltersReducer from '../features/contacts/contactFiltersSlice'
 import interactionDraftsReducer from '../features/interactions/interactionDraftsSlice'
 import { broadcastListener, orderingListener, sessionListener } from './sessionListener'
@@ -10,6 +11,7 @@ const rootReducer = combineReducers({
   auth: authReducer, // who is signed in
   contactFilters: contactFiltersReducer, // what the list is showing
   interactionDrafts: interactionDraftsReducer, // unsent or unconfirmed interaction notes
+  contactAccess: contactAccessReducer, // contacts the server said this user can no longer see
 })
 
 export type RootState = ReturnType<typeof rootReducer>

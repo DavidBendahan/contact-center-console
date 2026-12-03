@@ -154,12 +154,12 @@ docker compose exec app php benchmarks/concurrency.php    # 8 processes on one c
 ## Tests and checks
 
 ```bash
-# Backend: 72 tests (63 feature + 9 unit) against MySQL and Redis
+# Backend: 73 tests (63 feature + 10 unit) against MySQL and Redis
 docker compose exec app php artisan test
 docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
 docker compose exec app ./vendor/bin/pint --test                         # code style
 
-# Frontend: 17 tests
+# Frontend: 22 tests
 docker compose exec frontend npm test            # Vitest (component tests with MSW)
 docker compose exec frontend npm run typecheck   # tsc
 docker compose exec frontend npm run lint        # oxlint
@@ -203,10 +203,12 @@ What the tests cover, in short:
   - **Real concurrency**: OS processes with their own MySQL connections, released
     together: logging on one contact (InnoDB's own deadlock counter stays at 0, correct
     `last_interaction_at`), sending one key at once (one row, same id everywhere), and
-    reconciliation racing live writers.
+    reconciliation racing live writers. Timeline reads are scoped to visible contacts in the
+    same query.
   - Redis: real caching and invalidation, a refused connection, a server that never answers
     (a whole authenticated request stays under 1.5 s thanks to the circuit breaker), the
-    breaker going back to Redis when it recovers, API throttling enforced through failover,
+    breaker going back to Redis when it recovers, API throttling still answering 429 over
+    the limit through failover,
     login throttling unaffected by Redis.
   - Reconciliation; the error envelope (401, 403, 404, 405 with `Allow`, 422, a sanitised
     500) and the request id round trip.
@@ -217,8 +219,12 @@ What the tests cover, in short:
   - The 409 conflict flow end to end against a mock that applies real PATCH bodies: the
     other agent's change survives "Keep mine". A save answered 404 removes the record from
     the page; a transient refresh failure keeps it.
-  - Session expiry and an identity switch (another tab) clearing cached data and drafts; a
-    failed background revalidation not signing out; a failed sign-out not pretending.
+  - Session expiry, an identity switch (another tab) and a role change clearing cached data
+    and drafts; protected screens hidden while another tab's change is verified; a late
+    answer after logout not recreating a draft; a failed background revalidation not
+    signing out; a failed sign-out not pretending.
+  - A draft whose save is still in flight staying locked when the form remounts; a 404
+    followed by a failed refetch not bringing the record back.
   - Refresh really refetching page one; timeline pages rebuilt when a page boundary moves;
     a hung CSRF refresh aborted; an older contact version never overwriting a newer one;
     the keyset cursor stack resetting when filters change.
@@ -228,7 +234,8 @@ What the tests cover, in short:
 ## API overview
 
 All endpoints are under `/api`, JSON only, and authenticated by session cookie unless
-noted. Errors always have the same shape:
+noted. Every error Laravel renders (with `APP_DEBUG=false`) has the same shape; debug mode
+shows Laravel's own error page, and errors nginx produces itself (502/504) are plain:
 
 ```json
 { "message": "Human readable", "code": "machine_readable", "errors": { "field": ["…"] }, "request_id": "uuid" }

@@ -121,7 +121,7 @@ class ConcurrencyTest extends BaseTestCase
     }
 
     /**
-     * Starts one process per argument list, all released at the same instant, each bounded
+     * Starts one process per argument list, all told to begin at the same instant, each bounded
      * by a timeout, with stdout and stderr drained concurrently (no pipe can fill and block).
      *
      * @param  list<list<string>>  $argLists
@@ -138,7 +138,7 @@ class ConcurrencyTest extends BaseTestCase
             'DB_DATABASE' => (string) $connection['database'],
             'DB_USERNAME' => (string) $connection['username'],
             'DB_PASSWORD' => (string) $connection['password'],
-            'STRESS_START_AT' => (string) (microtime(true) + 2.0), // start barrier
+            'STRESS_START_AT' => (string) (microtime(true) + 2.0), // synchronized start time (a slow process could still start late)
         ];
 
         $processes = [];

@@ -81,13 +81,13 @@ export const contactsApi = baseApi.injectEndpoints({
 
     archiveContact: build.mutation<void, number>({
       query: (id) => ({ url: `/api/contacts/${id}`, method: 'DELETE' }),
-      invalidatesTags: (_result, _error, id) => [{ type: 'Contact', id }, 'ContactList', 'ContactStats'],
+      invalidatesTags: (_result, _error, id) => [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'],
     }),
 
     restoreContact: build.mutation<Contact, number>({
       query: (id) => ({ url: `/api/contacts/${id}/restore`, method: 'POST' }),
       transformResponse: (response: Envelope<Contact>) => response.data,
-      invalidatesTags: (_result, _error, id) => [{ type: 'Contact', id }, 'ContactList', 'ContactStats'],
+      invalidatesTags: (_result, _error, id) => [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'],
     }),
 
     assignContact: build.mutation<Contact, { id: number; agent_id: number | null; version: number }>({

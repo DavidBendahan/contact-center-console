@@ -11,6 +11,7 @@ import { selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
 import { AssignAgentControl } from './AssignAgentControl'
+import { selectAccessRevoked } from './contactAccessSlice'
 import { ContactForm } from './ContactForm'
 import { useArchiveContactMutation, useGetContactQuery, useRestoreContactMutation, useUpdateContactMutation } from './contactsApi'
 
@@ -21,6 +22,9 @@ export function ContactDetailPage() {
   // currentData, not data: never show (and never act on) a previous contact's record while
   // this one loads, or after the server stopped letting this user see it.
   const { currentData: contact, error, isLoading, isFetching, refetch } = useGetContactQuery(id, { skip: !Number.isInteger(id) })
+  // The server said (404) this user can no longer see this contact: hide everything about it
+  // at once, whatever the cache still holds, until a fresh successful load (contactAccessSlice).
+  const revoked = useAppSelector((state) => selectAccessRevoked(state, id))
   const [updateContact] = useUpdateContactMutation()
   const [archive, archiveState] = useArchiveContactMutation()
   const [restore, restoreState] = useRestoreContactMutation()
@@ -36,6 +40,14 @@ export function ContactDetailPage() {
   // forms below it are not torn down by a transient error.
   const accessDenied = loadError !== null && [401, 403, 404].includes(loadError.status as number)
 
+  if (revoked) {
+    return (
+      <div className="stack">
+        <Link to="/contacts">← Back to contacts</Link>
+        <ErrorBanner error={loadError?.status === 404 ? loadError : toAppError({ status: 404, data: { message: 'This contact is no longer available to you.', code: 'not_found' } })} />
+      </div>
+    )
+  }
   if (isLoading || (isFetching && !contact)) return <Spinner label="Loading contact…" />
   if (accessDenied || !contact) {
     return (

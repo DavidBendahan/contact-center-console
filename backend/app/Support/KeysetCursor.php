@@ -64,6 +64,11 @@ final readonly class KeysetCursor
 
     private static function isDatabaseDatetime(string $value): bool
     {
+        // Check the exact shape first: createFromFormat() throws (ValueError) on input such
+        // as a NUL byte, which would otherwise surface as a 500 instead of a 422.
+        if (preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $value) !== 1) {
+            return false;
+        }
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value);
 
         return $parsed !== false && $parsed->format('Y-m-d H:i:s') === $value;

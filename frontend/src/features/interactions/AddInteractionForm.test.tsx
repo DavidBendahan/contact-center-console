@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
@@ -133,5 +133,43 @@ describe('AddInteractionForm', () => {
     expect(screen.getByLabelText('Note')).toHaveValue('Promised a refund')
     expect(screen.getByLabelText('Note')).toBeDisabled()
     expect(screen.getByText('We could not confirm this was saved.')).toBeInTheDocument()
+  })
+
+  it('stays locked when the form is unmounted and shown again WHILE the save is still in flight', async () => {
+    let answer: (() => void) | null = null
+    server.use(
+      http.post(`${API}/api/contacts/7/interactions`, async () => {
+        await new Promise<void>((resolve) => (answer = resolve)) // a slow connection
+        return HttpResponse.json({ data: interaction }, { status: 201 })
+      }),
+    )
+    function Toggle() {
+      const [shown, setShown] = useState(true)
+      return (
+        <>
+          <button type="button" onClick={() => setShown((v) => !v)}>
+            toggle
+          </button>
+          {shown && <AddInteractionForm contactId={7} />}
+        </>
+      )
+    }
+    const user = userEvent.setup()
+    renderWithApp(<Toggle />)
+
+    await user.type(screen.getByLabelText('Note'), 'Called back')
+    await user.click(screen.getByRole('button', { name: 'Add interaction' }))
+    await user.click(screen.getByRole('button', { name: 'toggle' })) // navigate away mid-save
+    await user.click(screen.getByRole('button', { name: 'toggle' })) // and back
+
+    // A fresh component instance, but the store knows the save is still in flight.
+    expect(screen.getByLabelText('Note')).toBeDisabled()
+    expect(screen.getByLabelText('Note')).toHaveValue('Called back')
+    expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+
+    await waitFor(() => expect(answer).not.toBeNull())
+    answer!()
+    await waitFor(() => expect(screen.getByLabelText('Note')).toHaveValue(''))
+    expect(screen.getByLabelText('Note')).toBeEnabled()
   })
 })

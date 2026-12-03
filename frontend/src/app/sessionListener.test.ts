@@ -5,7 +5,7 @@ import { makeStore } from './store'
 import { ensureCsrfCookie } from '../api/baseApi'
 import { authApi } from '../features/auth/authApi'
 import { contactsApi, upsertContactIfNewer } from '../features/contacts/contactsApi'
-import { attemptUnconfirmed, draftEdited } from '../features/interactions/interactionDraftsSlice'
+import { attemptStarted, attemptUnconfirmed, draftEdited, draftsCleared } from '../features/interactions/interactionDraftsSlice'
 import { agentUser, teamLeadUser } from '../test/render'
 import type { Contact } from '../api/types'
 import { API, server } from '../test/server'
@@ -44,7 +44,8 @@ describe('session changes', () => {
     const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
     await store.dispatch(contactsApi.endpoints.listContacts.initiate({ sort: 'created_at', direction: 'desc' }))
     store.dispatch(draftEdited({ id: `${agentUser.id}:1`, note: 'agent draft' }))
-    store.dispatch(attemptUnconfirmed({ id: `${agentUser.id}:1`, message: 'lost' }))
+    store.dispatch(attemptStarted({ id: `${agentUser.id}:1`, key: 'k1', attempt: 'a1' }))
+    store.dispatch(attemptUnconfirmed({ id: `${agentUser.id}:1`, attempt: 'a1', message: 'lost' }))
 
     me = teamLeadUser // the shared session cookie now belongs to the team lead
     await store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
@@ -85,5 +86,17 @@ describe('request robustness', () => {
 
     await store.dispatch(upsertContactIfNewer(7, { ...contact, name: 'Newer', version: 6 }))
     expect(contactsApi.endpoints.getContact.select(7)(store.getState()).data?.name).toBe('Newer')
+  })
+
+  it('a late answer for a draft that was cleared (logout) is ignored and does not recreate it', () => {
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const id = `${agentUser.id}:7`
+    store.dispatch(draftEdited({ id, note: 'about to be sent' }))
+    store.dispatch(attemptStarted({ id, key: 'k1', attempt: 'a1' }))
+
+    store.dispatch(draftsCleared()) // signed out while the request was in flight
+    store.dispatch(attemptUnconfirmed({ id, attempt: 'a1', message: 'lost' }))
+
+    expect(store.getState().interactionDrafts).toEqual({})
   })
 })

@@ -22,7 +22,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { error, refetch } = useMeQuery(undefined, { skip: status === 'anonymous' })
 
-  if (status === 'unknown') return <Spinner label="Checking your session…" />
+  // 'checking': another tab changed who is signed in. Nothing protected is rendered (and
+  // nothing protected is fetched) until /auth/me answers.
+  if (status === 'unknown' || status === 'checking') return <Spinner label="Checking your session…" />
   if (status === 'unavailable') {
     return (
       <main className="content">

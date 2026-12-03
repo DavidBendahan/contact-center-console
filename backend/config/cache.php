@@ -123,13 +123,13 @@ return [
         | which is the intended degraded mode (DECISIONS 6). Nothing breaks; pages get slower.
         */
         'redis_or_compute' => [
-            'driver' => 'failover',
+            'driver' => 'failover_breaker', // Laravel's failover + a circuit breaker (App\Cache\CircuitBreakingFailoverStore)
             'stores' => ['redis', 'array'],
         ],
 
         /* Rate limiting: Redis, falling back to MySQL so throttling is never silently off. */
         'redis_or_database' => [
-            'driver' => 'failover',
+            'driver' => 'failover_breaker', // Laravel's failover + a circuit breaker (App\Cache\CircuitBreakingFailoverStore)
             'stores' => ['redis', 'database'],
         ],
 

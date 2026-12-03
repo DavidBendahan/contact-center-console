@@ -41,7 +41,8 @@ interface Props {
  * (interactionDraftsSlice), so they survive this component unmounting.
  *
  * - One key per logical submission: created on the first submit, reused by every retry.
- * - While a save is in flight, the draft is frozen.
+ * - While a save is in flight, the draft is frozen, even if this component is unmounted and
+ *   shown again; the answer is applied only to the attempt it belongs to.
  * - Once any attempt is unconfirmed, the draft stays locked to its key until a save is
  *   confirmed or the agent explicitly discards it, whatever later attempts answer. Editing
  *   it into a new note with a new key could log the same call twice.
@@ -53,25 +54,33 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
   const user = useAppSelector(selectCurrentUser)
   const id = draftId(user?.id, contactId)
   const draft = useAppSelector((state) => selectDraft(state, id))
-  const [createInteraction, { isLoading, error }] = useCreateInteractionMutation()
+  const [createInteraction, { error }] = useCreateInteractionMutation()
   const [saved, setSaved] = useState<'created' | 'replayed' | null>(null)
 
-  const locked = isLoading || draft.uncertain
+  // From the store, not from this component's mutation hook: if the form is unmounted and
+  // shown again while a save is in flight, it is still locked.
+  const inFlight = draft.submitting !== null
+  const locked = inFlight || draft.uncertain
   const appError = error ? toAppError(error) : null
 
   async function submit() {
-    if (isLoading) return // a double click while in flight is ignored outright
+    if (inFlight) return // a double click while in flight is ignored outright
     const key = draft.key ?? newIdempotencyKey()
-    dispatch(attemptStarted({ id, key }))
+    const attempt = newIdempotencyKey() // identifies this attempt's completion
+    dispatch(attemptStarted({ id, key, attempt }))
     setSaved(null)
     try {
       const result = await createInteraction({ contactId, type: draft.type, note: draft.note.trim(), idempotencyKey: key }).unwrap()
-      dispatch(attemptConfirmed({ id }))
+      dispatch(attemptConfirmed({ id, attempt }))
       setSaved(result.replayed ? 'replayed' : 'created')
       onSaved?.()
     } catch (e) {
       const failure = toAppError(e)
-      dispatch(isUnconfirmed(failure) ? attemptUnconfirmed({ id, message: failure.message }) : attemptRejected({ id, message: failure.message }))
+      dispatch(
+        isUnconfirmed(failure)
+          ? attemptUnconfirmed({ id, attempt, message: failure.message })
+          : attemptRejected({ id, attempt, message: failure.message }),
+      )
     }
   }
 
@@ -100,10 +109,10 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
               or discard it.
             </span>
             <div className="row">
-              <button type="button" className="btn" onClick={() => void submit()} disabled={isLoading}>
-                {isLoading ? 'Retrying…' : 'Retry'}
+              <button type="button" className="btn" onClick={() => void submit()} disabled={inFlight}>
+                {inFlight ? 'Retrying…' : 'Retry'}
               </button>
-              <button type="button" className="btn btn-secondary" onClick={() => dispatch(draftDiscarded({ id }))} disabled={isLoading}>
+              <button type="button" className="btn btn-secondary" onClick={() => dispatch(draftDiscarded({ id }))} disabled={inFlight}>
                 Discard draft
               </button>
             </div>
@@ -144,8 +153,8 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
         </span>
         {!draft.uncertain && (
-          <button type="submit" className="btn" disabled={disabled || isLoading || draft.note.trim() === ''}>
-            {isLoading ? 'Saving…' : 'Add interaction'}
+          <button type="submit" className="btn" disabled={disabled || inFlight || draft.note.trim() === ''}>
+            {inFlight ? 'Saving…' : 'Add interaction'}
           </button>
         )}
       </div>

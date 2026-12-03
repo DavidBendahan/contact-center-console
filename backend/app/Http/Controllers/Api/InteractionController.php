@@ -19,6 +19,8 @@ class InteractionController extends Controller
     public function index(Request $request, Contact $contact): AnonymousResourceCollection
     {
         $this->authorize('view', $contact);
+        /** @var User $user */
+        $user = $request->user();
 
         $validated = $request->validate([
             'cursor' => ['nullable', 'string', 'max:500'],
@@ -27,7 +29,12 @@ class InteractionController extends Controller
         $perPage = (int) ($validated['per_page'] ?? 20);
 
         $page = KeysetPaginator::paginate(
-            query: $contact->interactions()->getQuery()->with('author:id,name'),
+            // Visibility is part of the same SELECT, not only the policy check above: if the
+            // contact is reassigned between the two, this statement returns nothing rather
+            // than history the user may no longer see.
+            query: $contact->interactions()->getQuery()
+                ->whereIn('contact_id', Contact::withTrashed()->visibleTo($user)->whereKey($contact->id)->select('id'))
+                ->with('author:id,name'),
             sortColumn: 'occurred_at',
             direction: 'desc',
             perPage: $perPage,

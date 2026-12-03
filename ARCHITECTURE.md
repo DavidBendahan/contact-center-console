@@ -7,7 +7,8 @@ I would investigate the slow Contacts page described in the operational scenario
 with 250,600 contacts and 2,005,995 interactions (`php artisan demo:generate-volume`, then
 `php artisan contacts:reconcile-last-interaction --sync`), on MySQL 8.0.46. Query numbers
 come from `backend/benchmarks/run.php`, which runs the application's own query code and
-records `EXPLAIN ANALYZE` plus the median of 7 warm runs measured from PHP (results and
+records, for the main SQL statement each issues, `EXPLAIN ANALYZE` plus the median of 7
+warm runs measured from PHP (statement timings, not whole service calls) (results and
 plans in `backend/benchmarks/results/`, rerunnable); a few HTTP timings come from the real
 API on a single-process development server. They are evidence about query shape (rows read, index used, sort or no sort), not
 a production capacity benchmark: production concurrency, hardware and network will move
@@ -123,8 +124,9 @@ What Redis failure actually means, precisely: cached reads are recomputed from M
 (slower, correct); API throttling continues in MySQL (its counters are not carried over);
 login throttling is unaffected (it is in MySQL anyway); queued reconciliation cannot be
 dispatched (run it with `--sync`); nothing on the agent's interactive path depends on
-Redis. A hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it
-for 10 s (measured: 3.5 s per request without the breaker, 0.5 s with it). Verified by
+Redis. A hung Redis costs about one 0.5 s timeout per request, then a circuit breaker skips
+it for the rest of that request (under PHP-FPM; for 10 s in long-lived workers). Measured:
+3.5 s per request without the breaker, about 0.5 s with it. Verified by
 stopping the Redis container: list, stats and agent directory returned 200 in about 50 ms.
 
 What I would add at scale, only if p95 or the slow log asks for it: the counts fix in

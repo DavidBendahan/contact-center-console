@@ -2,7 +2,7 @@ import { createSlice } from '@reduxjs/toolkit'
 import type { RootState } from '../../app/store'
 import type { User } from '../../api/types'
 import { authApi } from './authApi'
-import { sessionExpired } from './sessionEvents'
+import { identityCheckStarted, sessionExpired } from './sessionEvents'
 
 /**
  * Who is signed in. The server is the source of truth (an HttpOnly session cookie);
@@ -14,10 +14,12 @@ import { sessionExpired } from './sessionEvents'
  *  - 'anonymous'      the server said there is no session (401), or it expired
  *  - 'unavailable'    we could not get an answer (network or server error): NOT the same
  *                     as signed out, so the app offers a retry instead of a login form
+ *  - 'checking'       another tab logged in or out; protected screens are hidden until
+ *                     /auth/me says who owns the shared session cookie now
  */
 interface AuthState {
   user: User | null
-  status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable'
+  status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable' | 'checking'
 }
 
 const initialState: AuthState = { user: null, status: 'unknown' }
@@ -32,6 +34,9 @@ const authSlice = createSlice({
         state.user = null
         state.status = 'anonymous'
       })
+      .addCase(identityCheckStarted, (state) => {
+        if (state.status === 'authenticated') state.status = 'checking'
+      })
       .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload }) => {
         state.user = payload
         state.status = 'authenticated'
@@ -40,8 +45,8 @@ const authSlice = createSlice({
         if (state.status === 'unavailable') state.status = 'unknown'
       })
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
-        // A cancelled/condition-skipped request is not an answer from the server.
-        if (action.meta.condition) return
+        // A cancelled, aborted or condition-skipped request is not an answer from the server.
+        if (action.meta.condition || action.meta.aborted) return
         if (action.payload?.status === 401) {
           state.user = null
           state.status = 'anonymous'

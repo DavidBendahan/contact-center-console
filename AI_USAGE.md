@@ -18,8 +18,8 @@ without a person approving it.
   `last_interaction_at`, database-enforced idempotency, optimistic locking, policies plus a
   scope, Redis as an optimisation only) were written down before code, and the
   implementation was built to them.
-- **Claims are proven by running them, not by reading them.** If a document says it, a test
-  or a measurement backs it: a test that walks every keyset page, tests with Redis refused
+- **Claims are checked by running them, not by reading them**, as far as I could: a test
+  that walks every keyset page, tests with Redis refused
   and with Redis hung, six real OS processes racing on one contact, `EXPLAIN ANALYZE` on
   250k contacts and 2M interactions rather than estimates.
 - **A second AI as the adversary.** One model wrote the code; a different one, with no
@@ -149,7 +149,7 @@ points, grouped, with what was done.
 | Dev ports exposed beyond localhost (P1) | Every published port bound to `127.0.0.1` |
 | Conflict UI could hide what it overwrote; its test could hide a lost field (P1) | Only changed fields are sent; the diff is against what the form opened with; the mock applies real PATCH bodies |
 | Typing during a save, timeouts shown as "not saved", failed logout, stale data under new arguments, silent agent-directory and CSRF failures (P1) | Inputs frozen while saving; unconfirmed saves lock the draft (Retry/Discard); honest logout; `currentData` and per-id remount; explicit error and retry states; checked CSRF refresh |
-| Keyset pages shift when an interaction moves a row (P1) | Kept keyset, documented the live-order behaviour, added Refresh, and a test that no row ever repeats |
+| Keyset pages shift when an interaction moves a row (P1) | Kept keyset, documented the live-order behaviour and added Refresh. (My first test claimed no row ever repeats; round 2 showed that is false oldest-first, see item 12) |
 | Reconciliation batches larger than documented (P1) | Jobs carry the exact ids they update |
 | Absolute claims in the docs (P1) | Rewritten against measured plans, with the cases the indexes do not cover |
 | Cursor accepted semantically invalid values (P2) | Validated as a real datetime and positive id, bound to its sort |
@@ -191,3 +191,24 @@ What it still found, and what was done (items 11 and 12 above, plus):
 Not done, on purpose: browser-storage persistence of drafts (customer notes would sit
 unencrypted on shared desks), and instant server-pushed revocation (a 404 on the next
 request is enough for this tool).
+
+### Round 3
+
+Score **8.4/10**, "advance to the technical interview", with the advice to make a final set
+of targeted corrections and then stop adding to it. Every round-2 backend finding was
+confirmed fixed. What it still found, and what was done:
+
+| Raised | Change |
+|---|---|
+| A draft whose save was still in flight became editable when its form remounted; a late answer could delete a newer draft | The attempt in flight lives in the store with an id; answers apply only to their own attempt; test for remounting mid-save |
+| A late answer after logout could recreate a cleared draft | Answers for a draft that no longer exists are ignored; test |
+| Cross-tab: screens stayed active while the new identity was being verified; a role change on the same user was not treated as an identity change; an aborted `/auth/me` counted as a failure | Protected screens are hidden until `/auth/me` answers; identity = user id and role; aborted requests ignored; tests |
+| After a 404, a refetch that failed for another reason kept the record on screen | A 404 marks the contact as revoked until a fresh successful load; 403 no longer treated as lost access; test |
+| Timeline reads were authorized, then queried separately | Visibility is part of the same query |
+| A cursor with a NUL byte caused a 500 | Validated before parsing (a confirmed `ValueError` before); test case |
+| The API-failover test did not exhaust the limit | It now gets a 429 through the MySQL fallback |
+| The circuit breaker was described as 10 s, but under PHP-FPM it is per request; it replaced Laravel's own driver | Described precisely; own driver name `failover_breaker` |
+| Login throttling called a "hard bound" | It is not under concurrency (check, then increment); the small overshoot is documented and accepted |
+| Several doc statements stronger than the evidence | Corrected (benchmarks are statement timings; deadlock counter is server-wide; start is synchronized, not a strict barrier; mutation-only version protection) |
+
+Stopped here on purpose, as advised: no new infrastructure was added to raise the score.

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Providers\AppServiceProvider;
 use App\Services\AgentDirectory;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -71,7 +72,7 @@ class RedisFailureTest extends TestCase
         $this->assertGreaterThan(0, DB::table('cache')->count(), 'login counters must live in MySQL');
     }
 
-    /** The API limiter (Redis with MySQL failover) keeps throttling when Redis is unreachable. */
+    /** The API limiter (Redis with MySQL failover) still refuses requests over the limit when Redis is unreachable. */
     public function test_api_throttling_stays_enforced_when_redis_is_unreachable(): void
     {
         config([
@@ -82,11 +83,15 @@ class RedisFailureTest extends TestCase
         ]);
         $this->app->forgetInstance(RateLimiter::class);
         \Illuminate\Support\Facades\RateLimiter::clearResolvedInstances();
-        AppServiceProvider::defineRateLimiters();
+        // The real limiter's shape with a small limit, so the test can exhaust it.
+        \Illuminate\Support\Facades\RateLimiter::for('api', fn ($request) => Limit::perMinute(3)->by((string) $request->user()?->getAuthIdentifier()));
         $this->actingAsAgent();
 
-        $this->getJson('/api/contacts')->assertOk()->assertHeader('X-RateLimit-Limit', '240');
-        $this->assertGreaterThan(0, DB::table('cache')->count(), 'API counters fell back to MySQL');
+        for ($i = 0; $i < 3; $i++) {
+            $this->getJson('/api/contacts')->assertOk();
+        }
+        $this->getJson('/api/contacts')->assertStatus(429)->assertJsonPath('code', 'too_many_requests');
+        $this->assertGreaterThan(0, DB::table('cache')->count(), 'the counters were kept in MySQL');
     }
 
     /** With Redis healthy, cached reads really live in Redis, and invalidation really removes them. */

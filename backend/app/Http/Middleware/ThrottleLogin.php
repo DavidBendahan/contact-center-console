@@ -15,9 +15,12 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * API throttling runs on every request, so it lives in Redis (with MySQL failover). Login
  * throttling guards passwords, where consistency matters more than throughput: a failover
- * store can split one counter across Redis and MySQL during an intermittent outage, so a
- * hard bound needs a single authoritative store. Login requests are rare enough that one
- * MySQL write each costs nothing.
+ * store can split one counter across Redis and MySQL during an intermittent outage, so it
+ * uses one store only. Login requests are rare enough that one MySQL write each costs nothing.
+ *
+ * Not a strict cap under concurrency: the parent middleware checks the counter and then
+ * increments it, so simultaneous requests can exceed the limit by a few. Accepted for an
+ * internal tool (DECISIONS 6).
  */
 class ThrottleLogin extends ThrottleRequests
 {

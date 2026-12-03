@@ -138,4 +138,29 @@ describe('ContactDetailPage editing', () => {
     expect(screen.getByRole('heading', { name: 'Dana Levi' })).toBeInTheDocument()
     expect(screen.getByLabelText('Note')).toHaveValue('Half-written note')
   })
+
+  it('after a save says the contact is gone, a refetch that fails (500) does not bring the record back', async () => {
+    let gone = false
+    server.use(
+      http.get(`${API}/api/contacts/7`, () =>
+        gone ? HttpResponse.json({ message: 'Server error.', code: 'server_error' }, { status: 500 }) : HttpResponse.json({ data: base }),
+      ),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+      http.patch(`${API}/api/contacts/7`, () => {
+        gone = true
+        return HttpResponse.json({ message: 'Not found.', code: 'not_found' }, { status: 404 })
+      }),
+    )
+    const user = userEvent.setup()
+    const { store } = renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.selectOptions(screen.getByLabelText('Status'), 'pending')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await screen.findByText('This contact is no longer available to you.')
+    expect(screen.queryByText('dana@example.com')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
+    expect(store.getState().contactAccess.revoked).toContain(7)
+  })
 })

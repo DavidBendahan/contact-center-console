@@ -98,7 +98,8 @@ COMMIT
   inserts on one contact (`benchmarks/concurrency.php`): without the lock InnoDB counted
   **2,034 deadlocks** and **503 of 1,200 saves failed** even after 3 retries; with it,
   **0 deadlocks and 0 failures**. Taking the exclusive lock first makes writers to the same
-  contact queue for milliseconds; writers to different contacts never interact.
+  contact queue for milliseconds; writers to different contacts do not wait on each other's
+  row locks (they still share indexes, I/O and connections).
 - It does not bump the contact's `version` (DECISION 4): logging a call is not an edit.
 
 **Trade-offs.** Duplicated state can drift if something writes interactions outside the
@@ -110,7 +111,8 @@ ever allowed, delete would need its own recompute. Each interaction now also upd
 `contacts` index entries that contain `last_interaction_at`, a cost that is negligible at
 30 requests per second.
 
-**Tests.** `ConcurrencyTest` runs six OS processes released together, each with its own
+**Tests.** `ConcurrencyTest` runs six OS processes with a synchronized start time (not a
+strict barrier: a very slow process could start late), each with its own
 MySQL connection, on committed data. It checks what the application saw (no errors) and
 what InnoDB did (its `lock_deadlocks` counter does not move: Laravel retries deadlocked
 transactions, so "no errors" alone would not prove "no deadlocks"), and that the column
@@ -281,21 +283,28 @@ for idempotency or editing (MySQL already provides stronger guarantees).
   `redis.cache`). That bounds one call, not a request: a request makes several Redis calls
   (rate limiter read and write, cached reads), and with Redis hung a whole authenticated
   request measured **3.5 s**. So the failover stores have a **circuit breaker**
-  (`App\Cache\CircuitBreakingFailoverStore`): after a failure, Redis is skipped for 10 s
-  by every failover store in the process, then tried once again. Measured with Redis hung:
-  **0.5 s per request** (one timeout). Tested with a refused connection, a server that
-  accepts but never answers, and Redis coming back.
+  (`App\Cache\CircuitBreakingFailoverStore`, driver `failover_breaker`): after a failure,
+  every failover store in the PHP process skips Redis for 10 s, then tries it once again.
+  Under PHP-FPM that process state lasts one request, so in practice each request pays at
+  most one Redis timeout and then goes straight to MySQL or the array store; the 10 s window
+  matters only in long-lived processes (queue workers). Measured with Redis hung: **about
+  0.5 s per request** instead of 3.5 s. That is a measured result for this request, not a
+  latency guarantee (connect and read timeouts are separate). Tested with a refused
+  connection, a server that accepts but never answers, and Redis coming back.
 - **API throttling** (`CACHE_LIMITER_STORE=redis_or_database`) fails over to MySQL, so it
   stays **enforced** (tested). It is not continuous: counts held in Redis are not carried
   over, and while Redis is flapping one counter can be split across the two stores. For a
   240/min limit on authenticated users that is acceptable, versus a MySQL write on every
   API request.
-- **Login throttling** guards passwords, where a hard bound matters more than throughput,
-  so it does not use Redis at all: `ThrottleLogin` keeps its counters in **MySQL only**
-  (`CACHE_LOGIN_LIMITER_STORE=database`), so a Redis outage cannot reset or split them.
-  Limits: 5/min per email+IP (a person mistyping), 20/min per email from any address
-  (rotating IPs), 50/min per IP across all emails (password spraying). Login requests are
-  rare, so the MySQL write costs nothing.
+- **Login throttling** guards passwords, so it does not use Redis at all: `ThrottleLogin`
+  keeps its counters in **MySQL only** (`CACHE_LOGIN_LIMITER_STORE=database`), so a Redis
+  outage cannot reset or split them. Limits: 5/min per email+IP (a person mistyping),
+  20/min per email from any address (rotating IPs), 50/min per IP across all emails
+  (password spraying). Login requests are rare, so the MySQL write costs nothing.
+  It is not a strict cap under concurrency: Laravel's throttle middleware checks the
+  counter, then increments it, so simultaneous requests can slip a few attempts past the
+  limit. For an internal tool that small overshoot is accepted; a strict cap would admit
+  requests on the result of an atomic increment.
 - Queue dispatch fails while Redis is down; the reconcile command says so and `--sync`
   runs it inline. The interactive path never uses the queue.
 - Measured on the Docker stack with the Redis container stopped (connection refused, so
@@ -368,10 +377,17 @@ and small slices for client state.
   a tab that logs in or out tells the others over a `BroadcastChannel`, because all tabs
   share one session cookie. `resetApiState` also aborts requests in flight. A logout the
   server did not confirm is reported, not faked.
-- **Access revocation**: a 403 or 404 from any write to a contact invalidates that
-  contact's record and history, so the page stops showing them; a 409 writes the record
-  as it is now into the cache; a response carrying an older `version` never replaces a
-  newer one (two mutations can answer out of order).
+- **Access revocation**: a 404 for a contact (from a read or any write) marks it as no
+  longer visible to this user (`contactAccessSlice`). The page then hides the record, its
+  history and the draft form at once, without waiting for a refetch (which could fail for
+  unrelated reasons), and shows it again only after a fresh, successful load. A 403 is
+  "visible, but you may not do that", so it only triggers a refetch. Timeline reads are
+  scoped to the user's visible contacts inside the same query on the server.
+- **Mutation responses and the cache**: a 409 writes the record as it is now into the cache,
+  and a mutation response carrying an older `version` does not replace a newer cached one
+  (an edit and a reassignment can answer out of order). This covers mutation responses
+  only; ordinary refetches replace the cache as usual, and `last_interaction_at` changes
+  without a version bump.
 - **Errors** are normalised once (`api/errors.ts`) and rendered by one `ErrorBanner`. 401,
   403 and 404 hide the record and history; any other failure of a background refresh keeps
   the last loaded data on screen with a warning, so forms and drafts are not torn down.
@@ -385,8 +401,11 @@ invalidation), so when a refreshed page's `next_cursor` no longer matches the pa
 it, the later pages are dropped and rebuilt from the new cursor instead of leaving a
 silent gap; after a locally created interaction the timeline returns to page one.
 
-**Tests (17).** Retry with the same key after a committed-but-lost save; still locked
-after a following 429; a draft surviving its form unmounting; a new key after a definite
+**Tests (22).** Retry with the same key after a committed-but-lost save; still locked
+after a following 429; a draft surviving its form unmounting, including while its save is
+still in flight; a late answer after logout not recreating a draft; protected screens
+hidden while another tab's identity change is verified; a role change clearing cached
+data; a 404 followed by a failed refetch not bringing the record back; a new key after a definite
 rejection; the 409 flow end to end against a mock that applies real PATCH bodies; a save
 answered 404 removing the record from the page; a transient refresh failure keeping it;
 404 without a pointless retry; session expiry and an identity switch via `/auth/me`

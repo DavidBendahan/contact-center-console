@@ -46,6 +46,7 @@ class KeysetCursorTest extends TestCase
             'value is not a datetime' => [rtrim(strtr(base64_encode('{"s":"created_at","d":"desc","v":"1 OR 1=1","id":1}'), '+/', '-_'), '=')],
             'id is not positive' => [rtrim(strtr(base64_encode('{"s":"created_at","d":"desc","v":null,"id":0}'), '+/', '-_'), '=')],
             'missing value key' => [rtrim(strtr(base64_encode('{"s":"created_at","d":"desc","id":1}'), '+/', '-_'), '=')],
+            'NUL byte in the value' => [rtrim(strtr(base64_encode('{"s":"created_at","d":"desc","v":"2026-01-01\\u0000 00:00:00","id":1}'), '+/', '-_'), '=')],
         ];
     }
 
