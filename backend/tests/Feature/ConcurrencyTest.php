@@ -80,6 +80,20 @@ class ConcurrencyTest extends BaseTestCase
         $this->assertSame(1, Interaction::where('contact_id', $contact->id)->count());
     }
 
+    /** Optimistic locking under real simultaneity: six saves based on the same version, one wins. */
+    public function test_simultaneous_edits_based_on_the_same_version_let_exactly_one_win(): void
+    {
+        $contact = $this->fixture();
+        $version = $contact->version;
+
+        $results = $this->runInParallel(array_fill(0, self::PROCESSES, ['edit', (string) $contact->id, (string) $version]));
+
+        $this->assertSame(1, array_sum(array_column($results, 'ok')), 'exactly one save may succeed');
+        $this->assertSame(self::PROCESSES - 1, array_sum(array_column($results, 'conflicts')), 'every other save is a 409');
+        $this->assertSame(0, array_sum(array_column($results, 'errors')) + array_sum(array_column($results, 'deadlocks')));
+        $this->assertSame($version + 1, $contact->fresh()?->version);
+    }
+
     /** The repair job and live writers on the same contact: no deadlock, and the column ends correct. */
     public function test_reconciliation_running_alongside_writers_leaves_the_column_correct(): void
     {

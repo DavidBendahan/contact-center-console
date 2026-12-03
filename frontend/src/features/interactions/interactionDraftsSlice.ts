@@ -34,7 +34,7 @@ export interface InteractionDraft {
 
 export type DraftsState = Record<string, InteractionDraft>
 
-export const emptyDraft: InteractionDraft = { type: 'phone', note: '', key: null, submitting: null, uncertain: false, lastError: null }
+const emptyDraft: InteractionDraft = { type: 'phone', note: '', key: null, submitting: null, uncertain: false, lastError: null }
 
 export const draftId = (userId: number | undefined, contactId: number) => `${userId ?? 'anon'}:${contactId}`
 

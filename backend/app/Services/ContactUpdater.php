@@ -45,10 +45,6 @@ final class ContactUpdater
                 throw new EditConflictException($locked->load('assignedAgent'));
             }
 
-            if (array_key_exists('phone', $changes)) {
-                $changes['phone_normalized'] = Contact::normalizePhone($changes['phone']);
-            }
-
             $locked->forceFill($changes);
             $locked->version = $locked->version + 1;
             $locked->save();

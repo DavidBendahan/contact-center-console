@@ -39,6 +39,17 @@ export function toAppError(error: FetchBaseQueryError | SerializedError | undefi
       }
     }
 
+    // A proxy error page (nginx 502/504 while PHP is down) is HTML, not our JSON envelope,
+    // so RTK Query reports PARSING_ERROR with the real status in originalStatus.
+    if (error.status === 'PARSING_ERROR') {
+      return {
+        status: error.originalStatus,
+        code: `http_${error.originalStatus}`,
+        message: defaultMessage(error.originalStatus),
+        fieldErrors: {},
+      }
+    }
+
     if (typeof error.status === 'number') {
       const body = isApiErrorBody(error.data) ? error.data : undefined
       return {
@@ -67,6 +78,7 @@ function defaultMessage(status: number): string {
   if (status === 409) return 'This record was changed by someone else.'
   if (status === 419) return 'Your session expired. Please refresh and try again.'
   if (status === 429) return 'Too many attempts. Please wait a moment and try again.'
+  if (status === 502 || status === 503 || status === 504) return 'The server is not reachable right now. Please try again in a moment.'
   if (status >= 500) return 'The server had a problem. Please try again.'
   return 'The request could not be completed.'
 }

@@ -3,19 +3,24 @@
 What I would review or change before running this at the stated production scale, and how
 I would investigate the slow Contacts page described in the operational scenario.
 
-**About the numbers.** Every number here was measured, not estimated: this schema loaded
-with 250,600 contacts and 2,005,995 interactions (`php artisan demo:generate-volume`, then
-`php artisan contacts:reconcile-last-interaction --sync`), on MySQL 8.0.46. Query numbers
-come from `backend/benchmarks/run.php`, which runs the application's own query code and
-records, for the main SQL statement each issues, `EXPLAIN ANALYZE` plus the median of 7
-warm runs measured from PHP (statement timings, not whole service calls) (results and
-plans in `backend/benchmarks/results/`, rerunnable); a few HTTP timings come from the real
-API on a single-process development server. They are evidence about query shape (rows read, index used, sort or no sort), not
-a production capacity benchmark: production concurrency, hardware and network will move
-absolute timings in either direction. One property of the data matters when reading them:
-the generator spreads contacts across the 5 seeded agents, so each agent owns about 50,000
-contacts, far more than the ~2,500 each of 100 real agents would own. Agent-scoped numbers
-below are therefore measured on an unusually large agent.
+**In short.** At 250k contacts, 10M interactions and ~30 requests/second this is one MySQL
+primary and two app containers; nothing needs sharding, a message bus or service splits.
+The real risks are query shape and concurrency, and the code already handles the two
+that matter most: the list never reads the interactions table (a stored, indexed
+`last_interaction_at`), and pages are fetched with keyset, not `OFFSET`. Before launch I
+would add: APM with p95 per endpoint, the slow-query log, two app containers, a
+FULLTEXT index once team-lead search becomes a workflow, and a load test to confirm the
+capacity estimate. Section 11 is the incident investigation.
+
+**About the numbers.** All numbers were measured on this code, none are estimates. The data:
+250,600 contacts and 2,005,995 interactions on MySQL 8.0.46. Query numbers come from
+`backend/benchmarks/run.php`: for the main SQL statement each part of the app issues, it
+records `EXPLAIN ANALYZE` and the median of 7 warm runs (statement timings, not whole
+requests; results in `backend/benchmarks/results/`). A few HTTP timings come from the real
+API on a development server. They show query shape (rows read, index used, sort or no
+sort), not production capacity. One caveat: the generator gives each of the 5 seeded
+agents about 50,000 contacts, far more than the ~2,500 a real agent would own with 100
+agents, so agent-scoped numbers are pessimistic.
 
 ---
 
@@ -230,6 +235,7 @@ Would add before production:
 |---|---|
 | MySQL down | 500 with the standard envelope and request id; the UI shows a retryable error. The app cannot answer correctly without its source of truth, so it fails fast. The container bootstrap gives up after 2 minutes with an actionable message instead of hanging |
 | Redis down or hung | Cache recomputes from MySQL; a hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it; API throttling continues in MySQL; login throttling is in MySQL anyway; sessions unaffected; queue dispatch fails with a message and `--sync` works |
+| PHP-FPM down or restarting | nginx answers 504 within 3 s (`fastcgi_connect_timeout`); the UI shows "The server is not reachable right now" with Try again (measured: 3.5 s, was 15 s before the timeout was set) |
 | Queue worker down | Reconciliation lags. The interactive path never depends on it |
 | Lock contention on a busy contact | Writers queue on the contact row; transient lock errors are retried up to 3 times |
 | A retried POST, or a response lost after commit | Idempotency key + fingerprint, checked under the contact lock: one interaction. The UI says "could not confirm", keeps the draft and its key (until a confirmed answer or Discard, whatever later attempts answer), and offers Retry or Discard |

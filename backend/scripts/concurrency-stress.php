@@ -1,8 +1,10 @@
 <?php
 
+use App\Exceptions\EditConflictException;
 use App\Jobs\ReconcileLastInteraction;
 use App\Models\Contact;
 use App\Models\User;
+use App\Services\ContactUpdater;
 use App\Services\InteractionRecorder;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +17,7 @@ use Illuminate\Support\Str;
  *   for i in $(seq 8); do php scripts/concurrency-stress.php 7 150 & done; wait
  *   php scripts/concurrency-stress.php 7 1 <uuid>        # the same key from every process
  *   php scripts/concurrency-stress.php reconcile 7 50    # repair runs racing the writers
+ *   php scripts/concurrency-stress.php edit 7 3          # one edit based on version 3
  *
  * Prints one JSON line: {"ok":n,"deadlocks":n,"errors":n,"ids":[...]} and exits non-zero if
  * anything failed. "deadlocks" counts deadlock errors that reached this script, i.e. that
@@ -35,8 +38,8 @@ if (! app()->environment(['local', 'testing']) || ! in_array($database, ['contac
     exit(2);
 }
 
-$reconcile = ($argv[1] ?? '') === 'reconcile';
-$args = $reconcile ? array_slice($argv, 2) : array_slice($argv, 1);
+$mode = in_array($argv[1] ?? '', ['reconcile', 'edit'], true) ? $argv[1] : 'interactions';
+$args = $mode === 'interactions' ? array_slice($argv, 1) : array_slice($argv, 2);
 $contact = Contact::findOrFail((int) ($args[0] ?? 1));
 $iterations = (int) ($args[1] ?? 100);
 $sharedKey = $args[2] ?? null;
@@ -50,10 +53,26 @@ if (($startAt = (float) getenv('STRESS_START_AT')) > 0) {
 $user = User::where('role', 'team_lead')->firstOrFail();
 $recorder = app(InteractionRecorder::class);
 
-$result = ['ok' => 0, 'deadlocks' => 0, 'errors' => 0, 'ids' => []];
+$result = ['ok' => 0, 'conflicts' => 0, 'deadlocks' => 0, 'errors' => 0, 'ids' => []];
+
+if ($mode === 'edit') {
+    // Every process saves an edit based on the SAME version: exactly one may win.
+    try {
+        app(ContactUpdater::class)->update($contact, $user, 'update', ['company' => 'Edited by '.getmypid()], $iterations);
+        $result['ok']++;
+    } catch (EditConflictException) {
+        $result['conflicts']++;
+    } catch (Throwable $e) {
+        str_contains($e->getMessage(), 'Deadlock') ? $result['deadlocks']++ : $result['errors']++;
+        fwrite(STDERR, get_class($e).': '.$e->getMessage()."\n");
+    }
+    echo json_encode($result), "\n";
+    exit($result['deadlocks'] + $result['errors'] > 0 ? 1 : 0);
+}
+
 for ($i = 0; $i < $iterations; $i++) {
     try {
-        if ($reconcile) {
+        if ($mode === 'reconcile') {
             (new ReconcileLastInteraction([$contact->id]))->handle();
         } else {
             [$interaction] = $recorder->record($contact, $user, [

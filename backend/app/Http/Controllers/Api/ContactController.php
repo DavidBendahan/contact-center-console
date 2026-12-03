@@ -63,7 +63,8 @@ class ContactController extends Controller
         $user = $request->user();
         $data = $request->validated();
 
-        // An agent's new contact is theirs. Only a team lead picks (or leaves empty) the owner.
+        // An agent's new contact is theirs (they cannot send an owner: StoreContactRequest).
+        // A team lead picks one or leaves the contact unassigned.
         $data['assigned_agent_id'] = $user->isTeamLead() ? ($data['assigned_agent_id'] ?? null) : $user->id;
 
         $contact = Contact::create($data)->refresh()->load('assignedAgent');

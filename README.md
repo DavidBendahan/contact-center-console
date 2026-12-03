@@ -15,6 +15,22 @@ Further reading: [ARCHITECTURE.md](ARCHITECTURE.md) (production scale and the in
 scenario), [DECISIONS.md](DECISIONS.md) (eight engineering decisions and their trade-offs),
 [AI_USAGE.md](AI_USAGE.md).
 
+### For reviewers: a 10-minute tour
+
+The five guarantees the design is built around, where each lives, and the test that fails
+if it breaks:
+
+| Guarantee | Where | Proven by |
+|---|---|---|
+| An agent can never read or change another agent's contact, through any endpoint | `ContactPolicy`, `Contact::visibleTo()`, re-checks on the locked row | `AuthorizationTest`, `scripts/smoke-test.sh` |
+| A retried "add interaction" never creates a duplicate | `InteractionRecorder` + unique `(contact_id, idempotency_key)` | `InteractionTest`, `ConcurrencyTest` (6 processes, one key) |
+| A save based on an old version never silently overwrites a newer one | `ContactUpdater` (row lock + version check) | `ContactWriteTest`, `ConcurrencyTest` (6 simultaneous saves, exactly one wins) |
+| The contacts list stays fast with millions of interactions | `contacts.last_interaction_at` + keyset pagination | `ContactListTest`, `backend/benchmarks/` (measured at 250k / 2M) |
+| Redis can fail without breaking the app | failover cache stores, login throttling in MySQL | `RedisFailureTest` |
+
+Then: `docker compose up --build`, sign in at http://localhost:5173 (credentials below),
+and run `./scripts/smoke-test.sh` to check the running stack over real HTTP.
+
 ---
 
 ## Prerequisites
@@ -154,16 +170,19 @@ docker compose exec app php benchmarks/concurrency.php    # 8 processes on one c
 ## Tests and checks
 
 ```bash
-# Backend: 73 tests (63 feature + 10 unit) against MySQL and Redis
+# Backend: 75 tests (65 feature + 10 unit) against MySQL and Redis
 docker compose exec app php artisan test
 docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
 docker compose exec app ./vendor/bin/pint --test                         # code style
 
-# Frontend: 22 tests
+# Frontend: 24 tests
 docker compose exec frontend npm test            # Vitest (component tests with MSW)
 docker compose exec frontend npm run typecheck   # tsc
 docker compose exec frontend npm run lint        # oxlint
 docker compose exec frontend npm run build       # production build
+
+# The running stack, over real HTTP (sessions, CSRF, nginx, Redis): 15 checks, bash + curl only
+./scripts/smoke-test.sh
 ```
 
 **Keeping tests away from your demo data** takes three independent layers:
@@ -179,10 +198,12 @@ docker compose exec frontend npm run build       # production build
 If your MySQL volume was created before the `app_test` account existed, recreate it with
 `docker compose down -v` (this deletes the demo data, which is reseeded on the next start).
 
-The same checks run in GitLab CI (`.gitlab-ci.yml`): install → quality (Pint, PHPStan, tsc,
-lint) → test (PHPUnit against MySQL 8.4 and Redis 7 services, Vitest; JUnit reports) →
-build. Downloads in CI are verified (Composer installer signature, phpredis checksum). CI
-uses the same `app_test` account.
+The same checks are defined for GitLab CI (`.gitlab-ci.yml`): install → quality (Pint,
+PHPStan, tsc, lint) → test (PHPUnit against MySQL 8.4 and Redis 7 services, Vitest; JUnit
+reports) → build. Downloads in CI are verified (Composer installer signature, phpredis
+checksum). CI uses the same `app_test` account. The pipeline has not been run on a GitLab
+runner (the repository is on GitHub): its job commands were run locally, and the backend
+tests also against a fresh MySQL 8.4 configured like the CI service.
 
 What the tests cover, in short:
 
@@ -250,7 +271,7 @@ A 409 also carries `current` (the record as it is now). Every response has `X-Re
 | POST | `/auth/logout` | signed in | 204 |
 | GET | `/contacts` | all | `search`, `status`, `agent_id` (id or `unassigned`), `sort` (`last_interaction_at`/`created_at`), `direction`, `per_page` ≤ 100, `cursor`, `archived` (team lead) |
 | GET | `/contacts/stats` | all | Per-status counts for the same scope and agent filter; ignores `search` and `status` (cached 30 s) |
-| POST | `/contacts` | all | Agents' contacts are always assigned to themselves |
+| POST | `/contacts` | all | An agent's contact is always their own (sending `assigned_agent_id` is a 422); a team lead may assign or leave it unassigned |
 | GET | `/contacts/{id}` | owner / lead | 404 for anyone else |
 | PATCH | `/contacts/{id}` | owner / lead | Send only changed fields plus `version`. 409 + `current` on conflict |
 | DELETE | `/contacts/{id}` | lead | Archive (soft delete). 204 |

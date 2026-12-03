@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Contact;
+use App\Models\Interaction;
 use App\Models\User;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ContactListTest extends TestCase
@@ -168,5 +170,38 @@ class ContactListTest extends TestCase
 
         $this->assertContains($moved, collect($first->json('data'))->pluck('id')->all());
         $this->assertContains($moved, collect($second->json('data'))->pluck('id')->all(), 'live order: it is now among the most recent');
+    }
+
+    /**
+     * No N+1: the number of SQL statements for a page must not depend on how many rows it
+     * shows (each row's agent and each interaction's author are eager-loaded).
+     */
+    public function test_list_and_timeline_query_counts_do_not_grow_with_the_number_of_rows(): void
+    {
+        $lead = $this->actingAsTeamLead();
+        $countQueries = function (string $url): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->getJson($url)->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+
+        $contact = Contact::factory()->for(User::factory(), 'assignedAgent')->create();
+        Interaction::factory()->for($contact)->count(2)->create();
+        $listSmall = $countQueries('/api/contacts?per_page=50');
+        $timelineSmall = $countQueries("/api/contacts/{$contact->id}/interactions");
+
+        Contact::factory()->count(20)->sequence(fn () => ['assigned_agent_id' => User::factory()->create()->id])->create();
+        Interaction::factory()->for($contact)->count(15)->sequence(fn () => ['created_by' => User::factory()->create()->id])->create();
+
+        $this->assertSame($listSmall, $countQueries('/api/contacts?per_page=50'), 'list');
+        $this->assertSame($timelineSmall, $countQueries("/api/contacts/{$contact->id}/interactions"), 'timeline');
+        $this->assertLessThanOrEqual(4, $listSmall, 'list: session/user, contacts, agents');
+        // Lazy loading is off (Model::shouldBeStrict) and resources use whenLoaded(), so a
+        // missing eager load would not add queries: it would drop the field. Check both.
+        $this->getJson('/api/contacts?per_page=50')->assertJsonStructure(['data' => [['assigned_agent' => ['id', 'name']]]]);
+        $this->getJson("/api/contacts/{$contact->id}/interactions")->assertJsonStructure(['data' => [['created_by' => ['id', 'name']]]]);
     }
 }

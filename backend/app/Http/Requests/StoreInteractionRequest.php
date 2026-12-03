@@ -29,10 +29,8 @@ class StoreInteractionRequest extends FormRequest
             'idempotency_key' => ['required', 'uuid'],
             'type' => ['required', Rule::enum(InteractionType::class)],
             'note' => ['required', 'string', 'max:5000'],
-            // Optional, for logging a call after it happened. A few minutes of future
-            // tolerance absorbs clock skew between the agent's machine and the server.
-            // ISO 8601 with an explicit offset, no earlier than 2000 (MySQL DATETIME range and a
-            // sane business range), no later than five minutes of clock-skew from now.
+            // Optional, for logging a call after it happened. ISO 8601 with an offset; the
+            // five minutes of future tolerance absorb clock skew between browser and server.
             'timestamp' => ['nullable', 'date_format:Y-m-d\\TH:i:sP,Y-m-d\\TH:i:s\\Z,Y-m-d\\TH:i:s.vP,Y-m-d\\TH:i:s.v\\Z', 'after_or_equal:2000-01-01', 'before_or_equal:'.now()->addMinutes(5)->toIso8601String()],
         ];
     }

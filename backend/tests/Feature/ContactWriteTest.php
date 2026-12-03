@@ -21,7 +21,6 @@ class ContactWriteTest extends TestCase
             'email' => 'dana@example.com',
             'phone' => '+972 54-555 1234',
             'company' => 'Acme',
-            'assigned_agent_id' => $someoneElse->id, // ignored for agents
         ]);
 
         $response->assertCreated()
@@ -29,6 +28,13 @@ class ContactWriteTest extends TestCase
             ->assertJsonPath('data.status', 'new')
             ->assertJsonPath('data.version', 1);
         $this->assertDatabaseHas('contacts', ['email' => 'dana@example.com', 'phone_normalized' => '972545551234']);
+
+        // Choosing the owner is a team-lead decision: an agent who sends one gets a clear
+        // 422 (as on PATCH), not a silent override, whichever id they send.
+        foreach ([$someoneElse->id, $agent->id, null] as $owner) {
+            $this->postJson('/api/contacts', ['name' => 'X', 'assigned_agent_id' => $owner])
+                ->assertUnprocessable()->assertJsonValidationErrors('assigned_agent_id');
+        }
     }
 
     public function test_a_team_lead_can_create_an_unassigned_or_assigned_contact(): void

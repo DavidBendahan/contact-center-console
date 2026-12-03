@@ -78,7 +78,8 @@ class Contact extends Model
     }
 
     /**
-     * Which contacts may this user see at all. Agents: only their own. Team leads: all.
+     * Which contacts may this user see at all. Agents: only their own, never archived ones
+     * (the same rule as ContactPolicy::view). Team leads: all.
      *
      * This is the list-side half of authorization (the policy is the record-side half).
      * Applied in the query, not by filtering rows afterwards, so pagination and counts are
@@ -90,7 +91,7 @@ class Contact extends Model
     protected function visibleTo(Builder $query, User $user): void
     {
         if (! $user->isTeamLead()) {
-            $query->where('assigned_agent_id', $user->id);
+            $query->where('assigned_agent_id', $user->id)->whereNull('archived_at');
         }
     }
 

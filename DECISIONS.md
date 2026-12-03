@@ -220,8 +220,11 @@ record's new contents to someone who may no longer see it.
 
 **Tests.** `ContactWriteTest`: stale version → 409 with the current record; reassignment
 and archive bump the version; an edit racing an archive is refused; an agent who lost the
-contact gets 404, not the record. Frontend: a mock server that applies real PATCH bodies
-proves the other agent's company change survives "Keep mine".
+contact gets 404, not the record. `ConcurrencyTest`: six OS processes save edits based on
+the same version at the same moment; exactly one succeeds and five get a 409. Why the row
+lock matters: with `lockForUpdate()` removed, all six "succeeded" in 2 of 3 runs, because a
+version check followed by a plain UPDATE is a check-then-act race. Frontend: a mock server
+that applies real PATCH bodies proves the other agent's company change survives "Keep mine".
 
 ---
 

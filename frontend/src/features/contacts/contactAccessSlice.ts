@@ -1,4 +1,4 @@
-import { createSlice, isAnyOf, type PayloadAction } from '@reduxjs/toolkit'
+import { createSlice, isAnyOf } from '@reduxjs/toolkit'
 import type { RootState } from '../../app/store'
 import { interactionsApi } from '../interactions/interactionsApi'
 import { contactsApi } from './contactsApi'
@@ -27,9 +27,6 @@ const slice = createSlice({
   name: 'contactAccess',
   initialState: { revoked: [] } as ContactAccessState,
   reducers: {
-    contactAccessLost(state, { payload }: PayloadAction<number>) {
-      if (!state.revoked.includes(payload)) state.revoked.push(payload)
-    },
     contactAccessCleared() {
       return { revoked: [] }
     },
@@ -67,7 +64,7 @@ const slice = createSlice({
   },
 })
 
-export const { contactAccessLost, contactAccessCleared } = slice.actions
+export const { contactAccessCleared } = slice.actions
 export default slice.reducer
 
 export const selectAccessRevoked = (state: RootState, contactId: number) => state.contactAccess.revoked.includes(contactId)
