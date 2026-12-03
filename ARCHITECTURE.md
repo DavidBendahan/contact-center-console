@@ -5,9 +5,11 @@ I would investigate the slow Contacts page described in the operational scenario
 
 **About the numbers.** Every number here was measured, not estimated: this schema loaded
 with 250,600 contacts and 2,005,995 interactions (`php artisan demo:generate-volume`, then
-`php artisan contacts:reconcile-last-interaction --sync`), on MySQL 8.0, using
-`EXPLAIN ANALYZE` and HTTP timings through the real API on a single-process development
-server. They are evidence about query shape (rows read, index used, sort or no sort), not
+`php artisan contacts:reconcile-last-interaction --sync`), on MySQL 8.0.46. Query numbers
+come from `backend/benchmarks/run.php`, which runs the application's own query code and
+records `EXPLAIN ANALYZE` plus the median of 7 warm runs measured from PHP (results and
+plans in `backend/benchmarks/results/`, rerunnable); a few HTTP timings come from the real
+API on a single-process development server. They are evidence about query shape (rows read, index used, sort or no sort), not
 a production capacity benchmark: production concurrency, hardware and network will move
 absolute timings in either direction. One property of the data matters when reading them:
 the generator spreads contacts across the 5 seeded agents, so each agent owns about 50,000
@@ -39,21 +41,22 @@ Every non-trivial index, the query it serves, and what was measured:
 
 | Index | Serves | Measured (250k / 2M) |
 |---|---|---|
-| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list by most recent interaction (the most common query) | Agent + status filter, first page: 0.44 ms |
+| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list by most recent interaction (the most common query) | Agent, first page: 0.69 ms; agent + status filter: 0.86 ms |
 | `contacts (assigned_agent_id, archived_at, created_at, id)` | Agent's list by creation date | same shape |
-| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status; covering index for status counts | `status=pending` over HTTP: 22 ms |
+| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status; covering index for status counts | Team lead, `status=pending`, first page: 0.69 ms |
 | `contacts (status, archived_at, created_at, id)` | Same, by creation date | |
-| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.20 ms |
-| `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.19 ms |
-| `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | 0.12 ms |
+| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.54 ms |
+| `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.62 ms |
+| `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | Busiest contact's first page: 0.27 ms |
 | unique `interactions (contact_id, idempotency_key)` | Retry safety, enforced by the database (DECISIONS 3) | |
 | `users (role, name)` | Agent directory | |
 
 Why they look like this:
 - `archived_at` sits right after the equality columns because every list query has
-  `archived_at IS NULL`, which MySQL treats as an equality. Before, it was outside the
-  indexes; moving it in took the agent-scoped filtered list from 2.5 ms to 0.44 ms and
-  agent status counts from 264 ms to 97 ms on the same data.
+  `archived_at IS NULL`, which MySQL treats as an equality. (An earlier version had it
+  outside the indexes; in ad hoc measurements during the redesign, moving it in took the
+  agent-scoped filtered list from 2.5 ms to 0.44 ms. That comparison is not in
+  `benchmarks/`.)
 - Each list index ends in `(sort column, id)`, so for these query shapes keyset pages are
   read in index order with no sort step.
 
@@ -63,13 +66,14 @@ Where they do **not** help, stated rather than left to be found:
   index would remove it if it ever showed in the slow log.
 - **Archived list** (`archived_at IS NOT NULL`) is a range, so it sorts. Archived contacts
   are a small set; acceptable.
-- **Team lead's unfiltered status counts**: the optimizer picks the `archived_at` index and
-  aggregates through a temporary table (~460 ms), although a covering scan of the status
-  index takes 86 ms. Cached for 30 s and only team leads trigger it, so I left it; the fix
-  if needed is an index hint on that one query or a small counter table.
+- **Status counts**: team lead unfiltered 527 ms, agent 121 ms (benchmarks). The team
+  lead's plan aggregates through a temporary table; a covering scan of the status index
+  was faster in an ad hoc test (86 ms). Cached for 30 s and computed beside the list, not
+  in it, so I left it; the fix if it shows up in p95 is an index hint on that one query or
+  a small counter table.
 - **Search**: `LIKE '%term%'` cannot use a B-tree. A team-lead search that matches nothing
-  scans all 250k rows: about 600 ms (p50 616 ms over HTTP). Inside one agent's scope it is
-  bounded by their contacts (133 ms for the 50k-contact test agent). When team-lead search
+  scans all 250k rows: 558 ms. Inside one agent's scope it is bounded by their contacts
+  (122 ms for the 50k-contact test agent). When team-lead search
   becomes a real workflow: a MySQL `FULLTEXT` index (ngram parser) on name, email and
   company plus a prefix-indexed E.164 phone column. Not Elasticsearch for one screen.
 
@@ -86,8 +90,8 @@ in the forty-times-larger table. This codebase denormalises it onto
 
 | First page of 26, sorted by most recent interaction | Rows read | Time |
 |---|---|---|
-| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | 1.5 s to 12 s depending on the plan chosen |
-| Denormalised indexed column (this code) | 26 | 0.20 ms |
+| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | 12.3 s (1.5 s in an ad hoc run with a different plan) |
+| Denormalised indexed column (this code) | 26 | 0.54 ms |
 
 The gap grows with the interactions table, which is exactly the operational scenario in
 section 11.
@@ -98,13 +102,13 @@ section 11.
 
 | Sorted by creation date, at depth 200,000 | Time |
 |---|---|
-| `LIMIT 26 OFFSET 200000` (reads and sorts 200,026 rows, discards 200,000) | 295–400 ms |
-| Keyset: continue after `(created_at, id)` of the last row | 0.19 ms |
+| `LIMIT 26 OFFSET 200000` (reads 200,026 rows, discards 200,000) | 416 ms |
+| Keyset: continue after `(created_at, id)` of the last row | 0.62 ms |
 
 Keyset cost is flat for the indexed query shapes above. Pages follow the live order rather
-than a snapshot (a row that moves above the cursor is reachable via Refresh; no row
-repeats). If numbered pages are ever required, I would cap depth rather than allow
-unbounded offsets.
+than a snapshot: a contact whose sort key changes between page requests can be skipped or
+shown again (tested both ways); Refresh restarts from the top. If numbered pages are ever
+required, I would cap depth rather than allow unbounded offsets.
 
 ---
 
@@ -115,11 +119,13 @@ directory (invalidated on staff changes) and per-scope status counts (30 s). Lar
 `failover` driver recomputes from MySQL when Redis is down, and a 0.5 s timeout with no
 retries bounds what a hung Redis can cost (DECISIONS 6).
 
-What Redis failure actually means, precisely: cached reads get slower and stay correct;
-rate limiting stays enforced but its counters restart in MySQL at the moment of failover;
-queued reconciliation cannot be dispatched (run it with `--sync`); nothing on the agent's
-interactive path depends on Redis. Verified by stopping the Redis container: list, stats
-and agent directory returned 200 in about 50 ms.
+What Redis failure actually means, precisely: cached reads are recomputed from MySQL
+(slower, correct); API throttling continues in MySQL (its counters are not carried over);
+login throttling is unaffected (it is in MySQL anyway); queued reconciliation cannot be
+dispatched (run it with `--sync`); nothing on the agent's interactive path depends on
+Redis. A hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it
+for 10 s (measured: 3.5 s per request without the breaker, 0.5 s with it). Verified by
+stopping the Redis container: list, stats and agent directory returned 200 in about 50 ms.
 
 What I would add at scale, only if p95 or the slow log asks for it: the counts fix in
 section 2, and `ETag`s on the agent directory. Not a contact cache.
@@ -135,13 +141,15 @@ The queue runs `contacts:reconcile-last-interaction`: one job per explicit list 
 ids (500 by default), each an `UPDATE … WHERE id IN (…)` recomputing `MAX(occurred_at)`
 through the timeline index. Row locks are held for milliseconds per batch, so a backfill
 over millions of interactions never holds one long lock. On the test data
-(`--chunk=2000`, inline) the whole table reconciled in 126 batches. It is run on demand
+(`--chunk=2000`, inline) the whole table reconciled in 126 batches, 23 s. A test runs the
+job in parallel with live writers on the same contact: no deadlocks, correct result. It is run on demand
 (backfill, imports), not scheduled: the API path keeps the column correct.
 
-Concurrency on the hot path, measured: 8 processes logging interactions on one contact
-produced 859 deadlocks in 1,200 inserts while the code inserted first and updated the
-contact second; locking the contact row first made it 0. A multi-process test now guards
-this (DECISIONS 2).
+Concurrency on the hot path, measured (`benchmarks/concurrency.php`, 8 processes × 150
+interactions on one contact): with the code inserting first and updating the contact
+second, InnoDB counted 2,034 deadlocks and 503 saves failed even after 3 retries; locking
+the contact row first made both 0. A multi-process test checks InnoDB's own deadlock
+counter, so retries cannot hide a deadlock (DECISIONS 2).
 
 At scale I would also move outbound notifications/webhooks and exports to the queue, run
 Horizon (or alert on queue depth and failed jobs), and review failed jobs routinely.
@@ -153,8 +161,9 @@ Horizon (or alert on queue depth and failed jobs), and review failed jobs routin
 The app is stateless (sessions in MySQL, cache and queue in Redis), so scaling out is more
 containers behind a load balancer.
 
-- At ~30 requests/second with typical responses of 15–30 ms (measured above, on a dev
-  server), the load is a handful of busy PHP-FPM workers. I would still run **two app
+- At ~30 requests/second with typical responses of 15–30 ms (measured over HTTP on a dev
+  server), the load is a handful of busy PHP-FPM workers. That is an estimate from
+  single-request timings, to be confirmed with a load test before launch. I would still run **two app
   containers from day one** so a deploy or crash is not an outage.
 - Size PHP-FPM `pm.max_children` against MySQL `max_connections`; connections are the
   first real limit, not CPU.
@@ -168,7 +177,9 @@ containers behind a load balancer.
 
 Only as each step becomes necessary:
 
-1. **Indexes and query shape** (sections 2–4). This covers the stated scale on its own.
+1. **Indexes and query shape** (sections 2–4). From the query shapes measured, I expect
+   this to carry the stated scale on its own; that is a hypothesis to confirm with a load
+   test at production concurrency, not a measured capacity.
 2. **Buffer pool and slow-query log**: buffer pool sized to hold both tables and indexes;
    slow log at ~200 ms.
 3. **A read replica** for reporting and exports, not for agent screens. Replication lag
@@ -196,8 +207,11 @@ Implemented:
   every log line and returned in every error body, so an agent's screenshot of an error
   leads to the exact log lines.
 - **Logs to stderr** with that context; `cache.failed_over` warnings when Redis degrades.
-- **A consistent error envelope** with stable `code`s, so error rates can be grouped by
-  cause.
+- **A consistent error envelope** with stable `code`s for every error Laravel renders with
+  `APP_DEBUG=false` (tested for 401, 403, 404, 405, 422 and an unexpected 500), so error
+  rates can be grouped by cause. Not covered: debug mode (Laravel's own error page, on
+  purpose, for development) and errors nginx produces itself (502/504), which a load
+  balancer or the SPA's network-error path handles.
 
 Would add before production:
 - APM (OpenTelemetry or similar): p50/p95/p99 and error rate per endpoint, 4xx and 5xx
@@ -213,13 +227,13 @@ Would add before production:
 | Failure | Behaviour |
 |---|---|
 | MySQL down | 500 with the standard envelope and request id; the UI shows a retryable error. The app cannot answer correctly without its source of truth, so it fails fast. The container bootstrap gives up after 2 minutes with an actionable message instead of hanging |
-| Redis down or hung | Cache recomputes from MySQL within the 0.5 s timeout; rate limiting continues in MySQL (counters restart); sessions unaffected; queue dispatch fails with a message and `--sync` works |
+| Redis down or hung | Cache recomputes from MySQL; a hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it; API throttling continues in MySQL; login throttling is in MySQL anyway; sessions unaffected; queue dispatch fails with a message and `--sync` works |
 | Queue worker down | Reconciliation lags. The interactive path never depends on it |
 | Lock contention on a busy contact | Writers queue on the contact row; transient lock errors are retried up to 3 times |
-| A retried POST, or a response lost after commit | Idempotency key + fingerprint: one interaction. The UI says "could not confirm", keeps the draft and its key, and offers Retry or Discard |
+| A retried POST, or a response lost after commit | Idempotency key + fingerprint, checked under the contact lock: one interaction. The UI says "could not confirm", keeps the draft and its key (until a confirmed answer or Discard, whatever later attempts answer), and offers Retry or Discard |
 | Two people editing | 409 with the current record; only changed fields are sent; the UI shows the diff and the person decides |
-| Access lost mid-session (reassigned, archived) | Writes re-authorize on the locked row: 404, never the record's new contents. The UI hides cached history on 401/403/404 |
-| Session expired | 401 ends the session and clears all cached data; 419 refreshes CSRF and retries once |
+| Access lost mid-session (reassigned, archived) | Writes and replays re-authorize on the locked row: 404, never the record's new contents. A 403/404 from a write drops the cached record and history from the page |
+| Session expired, or another tab switched accounts | 401 ends the session; `/auth/me` revalidates on focus and when another tab announces a login or logout; any change of user clears all cached data and drafts. 419 refreshes CSRF (bounded at 10 s) and retries once |
 | Sign-out request fails | The UI says sign-out was not confirmed and offers Retry, instead of showing a login screen a refresh would undo |
 
 ---
@@ -273,10 +287,10 @@ favourite hypothesis.
 
 | Cause | Signature |
 |---|---|
-| List sorts by an aggregate over interactions | Slow only with "most recent interaction" sort; millions examined for 26 sent; temporary table + filesort. Measured here: 1.5–12 s vs 0.20 ms |
-| `OFFSET` pagination | Slower with depth, getting worse gradually; fine on page one. Measured: ~300–400 ms at depth 200k |
-| Status counts | `/stats` slow, list itself fine; team lead unfiltered ~460 ms here, worse on a cold cache or with Redis down |
-| Search scan | Slow only with a search term, scaling with contacts not interactions (~600 ms worst case here) |
+| List sorts by an aggregate over interactions | Slow only with "most recent interaction" sort; millions examined for 26 sent; temporary table + filesort. Measured here: 12.3 s vs 0.54 ms |
+| `OFFSET` pagination | Slower with depth, getting worse gradually; fine on page one. Measured: 416 ms at depth 200k |
+| Status counts | `/stats` slow, list itself fine; team lead unfiltered 527 ms here, worse on a cold cache or with Redis down |
+| Search scan | Slow only with a search term, scaling with contacts not interactions (558 ms worst case here) |
 | Buffer-pool pressure | Everything a bit slower, more disk reads, hit rate dropping as interactions grow |
 | Hot-row lock contention | Latency spikes during busy periods, lock waits on `contacts` rows |
 | Plan regression | A previously fast statement changes plan after growth; `EXPLAIN` differs from the known-good plan |

@@ -39,7 +39,8 @@ return new class extends Migration
             //    query has `archived_at IS NULL`, which MySQL treats as an equality, so the
             //    filter is answered from the index instead of a row lookup per candidate.
             //  * Every list index ends in (sort column, id): keyset pagination reads rows in
-            //    index order with a unique tie-breaker, so MySQL never needs a filesort.
+            //    index order with a unique tie-breaker, so the list query shapes this app issues need
+            //    no filesort (the archived-only list, a range on archived_at, is the exception).
             //
             // Agent view, the common case: an agent only ever sees their own contacts, so
             // assigned_agent_id is the leading equality on most queries in the system.

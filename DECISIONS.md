@@ -33,7 +33,7 @@ exists, so there is no `COUNT(*)` on the list request.
 **Why.**
 - For the list query shapes this application issues, each page is an index range scan
   that starts at the cursor, so its cost does not grow with depth. Measured at depth
-  200,000: 0.19 ms keyset vs 295–400 ms `OFFSET` (ARCHITECTURE 4). It depends on the
+  200,000: 0.62 ms keyset vs 416 ms `OFFSET` (`benchmarks/`, ARCHITECTURE 4). It depends on the
   `(…, sort column, id)` indexes; a query MySQL cannot serve from those (an archived-only
   list, for example) falls back to a sort, which is acceptable because that set is small.
 - NULL handling is explicit. MySQL orders `NULL` as the smallest value; the seek
@@ -43,13 +43,15 @@ exists, so there is no `COUNT(*)` on the list request.
   different sort is a 422, not silently skipped or repeated rows.
 
 **Trade-offs.**
-- **Pages follow the live order; they are not a snapshot.** If a contact on page two gets
-  a new interaction while page one is on screen, it moves above the cursor and is not
-  shown on page two. No row is ever shown twice. The UI has a Refresh button that restarts
-  from the top, and logging an interaction returns the list to page one. A test pins this
-  behaviour (`test_pages_follow_the_live_order_without_ever_repeating_a_row`). Snapshot
-  pagination would need a point-in-time read view held across requests; not worth it for
-  a working queue.
+- **Pages follow the live order; they are not a snapshot.** If a contact's sort key
+  changes between page requests, it can be skipped (it moved above the cursor) or shown
+  again (it moved past the cursor, as in "least recently contacted first" when that
+  contact gets a new interaction). Both cases are pinned by tests
+  (`test_descending_pages_skip_a_row_that_moved_above_the_cursor`,
+  `test_ascending_pages_can_show_a_row_again_when_it_moves_past_the_cursor`). The UI's
+  Refresh button refetches from the top, and logging an interaction returns the list to
+  page one. Snapshot pagination would need a point-in-time read view held across
+  requests; not worth it for a working queue.
 - Previous/Next instead of numbered pages; no total page count (per-status totals come
   from the cached stats endpoint).
 
@@ -66,7 +68,7 @@ times larger than contacts.
 
 **Options.**
 1. `JOIN` + `GROUP BY` + `MAX(occurred_at)` at query time. Always correct; reads all
-   2,005,995 interaction rows to return 26 (measured: 1.5 s to 12 s depending on plan).
+   2,005,995 interaction rows to return 26 (measured: 12.3 s; 1.5 s with other plans).
 2. A correlated subquery per row: the same work, harder to see.
 3. A denormalised, indexed `contacts.last_interaction_at`, maintained on write.
 4. A separate summary table: option 3 plus a join.
@@ -85,16 +87,18 @@ COMMIT
 ```
 
 **Why.**
-- The list never touches `interactions`: 0.20 ms for the first page at 250k contacts.
+- The list never touches `interactions`: 0.54 ms for the first page at 250k contacts,
+  against 12.3 s for the aggregate (`benchmarks/results`).
 - Same transaction, not a queue: an agent who logs a call and then sees the old order
   would rightly report a bug.
 - "Only move forward" makes back-dated interactions correct without reading the row.
 - **Lock order matters.** Without the `FOR UPDATE` first, the `INSERT`'s foreign-key
   check takes a shared lock on the contact and the `UPDATE` then needs an exclusive one,
-  so two concurrent inserts for one contact deadlock. Measured before the fix: 8 parallel
-  writers, **859 deadlocks in 1,200 inserts**; after: **0 in 1,200**. Taking the exclusive
-  lock first makes writers to the same contact queue for milliseconds; writers to different
-  contacts never interact. The transaction also retries transient lock errors (3 attempts).
+  so two concurrent inserts for one contact deadlock. Measured with 8 processes × 150
+  inserts on one contact (`benchmarks/concurrency.php`): without the lock InnoDB counted
+  **2,034 deadlocks** and **503 of 1,200 saves failed** even after 3 retries; with it,
+  **0 deadlocks and 0 failures**. Taking the exclusive lock first makes writers to the same
+  contact queue for milliseconds; writers to different contacts never interact.
 - It does not bump the contact's `version` (DECISION 4): logging a call is not an edit.
 
 **Trade-offs.** Duplicated state can drift if something writes interactions outside the
@@ -106,9 +110,13 @@ ever allowed, delete would need its own recompute. Each interaction now also upd
 `contacts` index entries that contain `last_interaction_at`, a cost that is negligible at
 30 requests per second.
 
-**Tests.** `ConcurrencyTest` runs six OS processes, each with its own MySQL connection, on
-committed data: zero deadlocks, and the column equals `MAX(occurred_at)` afterwards. With
-the lock removed, the same test fails with 104 deadlocks. Also
+**Tests.** `ConcurrencyTest` runs six OS processes released together, each with its own
+MySQL connection, on committed data. It checks what the application saw (no errors) and
+what InnoDB did (its `lock_deadlocks` counter does not move: Laravel retries deadlocked
+transactions, so "no errors" alone would not prove "no deadlocks"), and that the column
+equals `MAX(occurred_at)` afterwards. With the lock removed it fails (InnoDB: 305
+deadlocks). Another case runs the reconciliation job in parallel with writers on the same
+contact. Also
 `test_a_backdated_interaction_does_not_move_last_interaction_at_backwards` and
 `ReconcileLastInteractionTest`.
 
@@ -138,11 +146,19 @@ timeout) must not create a second interaction.
 - The frontend creates one key per draft, reuses it on every retry, and **locks the draft
   after an unconfirmed failure** (network error, timeout, 5xx), offering Retry (safe) or
   Discard. Editing it would be a new request with a new key and could log the call twice.
+  The lock is sticky: a later attempt that is rejected (a 429, an expired CSRF token)
+  proves nothing about the first one, so only a confirmed save or an explicit discard
+  releases it. The draft lives in the Redux store per user and contact, so it survives
+  the form unmounting; it is deliberately not written to browser storage, so a full page
+  reload loses it.
 
-**Why.** Only the client knows whether it is retrying; the key carries that. The guarantee
-lives in the database: if copies of a request race past the "already exists?" check, the
-unique index lets exactly one commit and the others return it. No application-level or
-Redis lock is needed (InnoDB's own row and index locks do the work).
+**Why.** Only the client knows whether it is retrying; the key carries that. The lookup
+happens **inside** the interaction transaction, after the contact row is locked and the
+author re-authorized against it (DECISION 2). So copies of one request queue on the
+contact lock and the second finds the first's row, and a replay gets exactly the same
+permission check as a first attempt: an agent who has lost the contact gets a 404 for a
+retry too, never the stored interaction. The unique index stays as the final guarantee.
+No application-level or Redis lock is needed.
 
 **Trade-offs.** Clients must hold a key per draft. The key and fingerprint are stored
 forever (36 + 64 characters per row); an expiry policy could clear them later. Keys are
@@ -150,7 +166,8 @@ scoped per contact.
 
 **Tests.** `ConcurrencyTest`: six processes send the same key at once, exactly one
 interaction exists and every process gets the same id back. `InteractionTest` covers
-replay, mismatched fingerprints, another user's key and missing keys. The frontend test
+replay, mismatched fingerprints, another user's key, missing keys, and a replay after the
+agent lost the contact (refused). The frontend test
 simulates a request that **commits but whose response is lost**, then a retry answered
 with the original (200), and asserts one interaction.
 
@@ -222,9 +239,9 @@ reassign and archive. Enforced by the backend, not only the UI.
    a contact the user can see does a forbidden action get a 403 with a reason.
 3. **Authorization runs before validation** (Form Requests' `authorize()`), so a malformed
    body sent to someone else's contact is a 404, not a 422 that would confirm the id
-   exists. Then the write itself re-checks on the locked row (DECISIONS 2 and 4), closing
-   the window between the request's check and the write (a reassignment or archive in
-   between).
+   exists. Then every write, and every idempotent replay, re-checks on the locked row
+   (DECISIONS 2, 3 and 4), closing the window between the request's check and the write
+   (a reassignment or archive in between).
 
 **Why.** A policy per row cannot protect a list (slow, and pagination and counts would be
 wrong); a scope alone cannot protect `GET /contacts/{id}`; a check at request time alone
@@ -254,32 +271,44 @@ for idempotency or editing (MySQL already provides stronger guarantees).
 |---|---|---|
 | Cache | Agent directory (assignment dropdown, agent filter) | 10 min TTL, **and** invalidated from `User` `saved`/`deleted` events |
 | Cache | Per-status counts for the filter badges, per scope + agent filter (not per search term: each distinct string would be its own uncacheable aggregation) | 30 s TTL, no explicit invalidation by design |
-| Rate limiting | Login: 5/min per email+IP and 20/min per email from any IP. API: 240/min per user | Fixed windows |
+| Rate limiting | API: 240/min per user (Redis, MySQL failover). Login is **not** here: it has its own MySQL store (below) | Fixed windows |
 | Queue | `contacts:reconcile-last-interaction` batches | 3 tries with backoff |
 
 **When Redis is unavailable** (Laravel's `failover` cache driver):
 - `CACHE_STORE=redis_or_compute`: Redis, else a per-request array store. Cached reads are
   recomputed from MySQL: slower, correct. Every failover logs `cache.failed_over`.
 - The Redis cache connection has a **0.5 s timeout and no retries** (`config/database.php`,
-  `redis.cache`). Tested against both a refused connection and a server that accepts but
-  never answers: the request still completes in well under 3 s.
-- `CACHE_LIMITER_STORE=redis_or_database`: rate limiting fails over to MySQL, so throttling
-  stays **enforced** (tested). It is **not continuous**: counts held in Redis are not
-  carried over, so at the moment of failover each key's window restarts in MySQL (an
-  attacker could get up to one extra window of attempts, 5 per email+IP, 20 per email).
-  For an internal tool I judged that acceptable versus doing a MySQL write on every API
-  request for rate limiting alone.
+  `redis.cache`). That bounds one call, not a request: a request makes several Redis calls
+  (rate limiter read and write, cached reads), and with Redis hung a whole authenticated
+  request measured **3.5 s**. So the failover stores have a **circuit breaker**
+  (`App\Cache\CircuitBreakingFailoverStore`): after a failure, Redis is skipped for 10 s
+  by every failover store in the process, then tried once again. Measured with Redis hung:
+  **0.5 s per request** (one timeout). Tested with a refused connection, a server that
+  accepts but never answers, and Redis coming back.
+- **API throttling** (`CACHE_LIMITER_STORE=redis_or_database`) fails over to MySQL, so it
+  stays **enforced** (tested). It is not continuous: counts held in Redis are not carried
+  over, and while Redis is flapping one counter can be split across the two stores. For a
+  240/min limit on authenticated users that is acceptable, versus a MySQL write on every
+  API request.
+- **Login throttling** guards passwords, where a hard bound matters more than throughput,
+  so it does not use Redis at all: `ThrottleLogin` keeps its counters in **MySQL only**
+  (`CACHE_LOGIN_LIMITER_STORE=database`), so a Redis outage cannot reset or split them.
+  Limits: 5/min per email+IP (a person mistyping), 20/min per email from any address
+  (rotating IPs), 50/min per IP across all emails (password spraying). Login requests are
+  rare, so the MySQL write costs nothing.
 - Queue dispatch fails while Redis is down; the reconcile command says so and `--sync`
   runs it inline. The interactive path never uses the queue.
-- Measured on the Docker stack with the Redis container stopped: list, stats and agent
-  directory returned 200 in about 50 ms.
+- Measured on the Docker stack with the Redis container stopped (connection refused, so
+  each call fails immediately): list, stats and agent directory returned 200 in about 50 ms.
 
 **Trade-offs.** A missed invalidation during an outage is bounded by the TTL. Badge counts
 can be up to 30 s stale server-side, plus however long the page has been open (the
 frontend refetches on window focus and reconnect, not on a timer).
 
 **Tests.** `RedisFailureTest`: real Redis caching and invalidation, refused connection,
-unresponsive server, and throttling enforced through failover. Tests use their own Redis
+unresponsive server (a whole authenticated request with limiter and cache stays under
+1.5 s), the breaker reopening to Redis when it recovers, API throttling enforced through
+failover, and login throttling unaffected by Redis. Tests use their own Redis
 databases and key prefix, so they never read or overwrite a running app's cache.
 
 ---
@@ -294,7 +323,7 @@ an HttpOnly cookie, with CSRF protection.
 
 **Choice.** SPA mode. `/sanctum/csrf-cookie`, then `/api/auth/login`. The session is
 regenerated on login and invalidated on logout. Unknown email and wrong password get the
-same answer. Login is throttled per email+IP and per email.
+same answer. Login is throttled per email+IP, per email and per IP, in MySQL (DECISION 6).
 
 **Why.** It is Laravel's recommended mechanism for a first-party SPA and keeps credentials
 out of JavaScript. Vite (development) and nginx proxy `/api`, so the browser sees one
@@ -307,9 +336,10 @@ cannot pick its own IP and sidestep the per-IP throttle; behind a production loa
 the trusted-proxy list must be set to that balancer only.
 
 On the client: the CSRF refresh is checked (a failed refresh is an error, not a silent
-success) and shared between concurrent requests; a 419 refreshes and retries once; a 401
-ends the session; an unreachable `/auth/me` is shown as "could not check your session"
-with Retry, not as signed out.
+success), shared between concurrent requests, and aborted after 10 s; a 419 refreshes and
+retries once; a 401 ends the session; an unreachable `/auth/me` on first load is shown as
+"could not check your session" with Retry, not as signed out, and a failed background
+revalidation keeps the current session.
 
 ---
 
@@ -329,23 +359,39 @@ and small slices for client state.
   while the next one loads, and the detail page is keyed by id so no form state carries
   across contacts. Data on screen is revalidated on window focus and reconnect.
 - **Client state**: `auth` (who is signed in, mirrored from the server, including an
-  "unavailable" state) and `contactFilters` (search, filters, sort and the keyset cursor
-  stack).
-- **Session boundaries**: a listener middleware clears every cached response and the
-  filters whenever the identity changes (session expired, logout, login), so the next
-  person at a shared desk never sees the previous agent's data, even briefly. A logout the
+  "unavailable" state), `contactFilters` (search, filters, sort and the keyset cursor
+  stack) and `interactionDrafts` (unsent or unconfirmed notes, per user and contact).
+- **Session boundaries**: a listener clears every cached response, the filters and the
+  drafts whenever the signed-in user id changes, whatever caused it: expiry, logout, a
+  login as someone else, or an `/auth/me` revalidation answering with another user. The
+  `/auth/me` query stays subscribed, so it revalidates on window focus and reconnect, and
+  a tab that logs in or out tells the others over a `BroadcastChannel`, because all tabs
+  share one session cookie. `resetApiState` also aborts requests in flight. A logout the
   server did not confirm is reported, not faked.
+- **Access revocation**: a 403 or 404 from any write to a contact invalidates that
+  contact's record and history, so the page stops showing them; a 409 writes the record
+  as it is now into the cache; a response carrying an older `version` never replaces a
+  newer one (two mutations can answer out of order).
 - **Errors** are normalised once (`api/errors.ts`) and rendered by one `ErrorBanner`. 401,
-  403 and 404 on a timeline hide the cached history instead of continuing to show it.
+  403 and 404 hide the record and history; any other failure of a background refresh keeps
+  the last loaded data on screen with a warning, so forms and drafts are not torn down.
 
 **Why.** It removes the boilerplate where bugs hide; the slices that remain hold genuinely
 client-side decisions.
 
 **Trade-offs.** RTK Query's tag and cache rules are a concept to learn. The interaction
-timeline uses one cached query per keyset page and resets to page one after a new
-interaction, because cursors computed before an insert can skip a row at a page boundary.
+timeline uses one cached query per keyset page. Pages refetch independently (focus,
+invalidation), so when a refreshed page's `next_cursor` no longer matches the page after
+it, the later pages are dropped and rebuilt from the new cursor instead of leaving a
+silent gap; after a locally created interaction the timeline returns to page one.
 
-**Tests.** Retry with the same key after a committed-but-lost save; a new key after a
-definite rejection; the 409 flow end to end against a mock that applies real PATCH bodies;
-404 without a pointless retry; session expiry clearing cached contacts; a failed logout
-not pretending; the cursor stack resetting on filter changes.
+**Tests (17).** Retry with the same key after a committed-but-lost save; still locked
+after a following 429; a draft surviving its form unmounting; a new key after a definite
+rejection; the 409 flow end to end against a mock that applies real PATCH bodies; a save
+answered 404 removing the record from the page; a transient refresh failure keeping it;
+404 without a pointless retry; session expiry and an identity switch via `/auth/me`
+clearing cached data and drafts; a failed revalidation not signing out; a hung CSRF
+refresh aborted; an older version never overwriting a newer one; Refresh really
+refetching page one; timeline pages rebuilt after the boundary moves; a failed logout not
+pretending; the cursor stack resetting on filter changes. Each of the new ones was checked
+to fail against the previous code.

@@ -54,10 +54,10 @@ final class InteractionRecorder
             // Lock the contact row FIRST. Without this, the interaction INSERT takes a shared
             // lock on the contact (foreign-key check) and the UPDATE below then needs an
             // exclusive one: two concurrent inserts for the same contact each hold the shared
-            // lock and wait for the other, a classic deadlock. Measured before this fix: 8
-            // parallel writers on one contact, 859 deadlock errors in 1,200 inserts. With the
-            // lock taken up front, writers to the same contact queue for milliseconds instead;
-            // writers to different contacts never interact.
+            // lock and wait for the other, a classic deadlock. Measured (benchmarks/concurrency.php,
+            // 8 processes x 150 on one contact): without this lock InnoDB counted 2,034 deadlocks
+            // and 503 saves failed even after retries; with it, 0 and 0. Writers to the same
+            // contact now queue for milliseconds; writers to different contacts never interact.
             $locked = Contact::withTrashed()->whereKey($contact->id)->lockForUpdate()->firstOrFail();
 
             // Re-check permission on the locked, current row: the contact may have been

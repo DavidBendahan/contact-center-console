@@ -131,12 +131,11 @@ class ContactListTest extends TestCase
     }
 
     /**
-     * Keyset pages follow the live order; they are not a snapshot. Documented behaviour
-     * (DECISIONS 1): a contact that moves above the cursor between page loads is not shown
-     * on the next page (the Refresh button restarts from the top), and no row is ever shown
-     * twice.
+     * The documented contract of live keyset pagination (DECISIONS 1): pages follow the
+     * current order, not a snapshot. A contact whose sort key changes between page requests
+     * can be skipped, or, when it moves past the cursor, shown again. Refresh restarts.
      */
-    public function test_pages_follow_the_live_order_without_ever_repeating_a_row(): void
+    public function test_descending_pages_skip_a_row_that_moved_above_the_cursor(): void
     {
         $this->actingAsTeamLead();
         for ($i = 1; $i <= 6; $i++) {
@@ -150,8 +149,24 @@ class ContactListTest extends TestCase
         $second = $this->getJson('/api/contacts?per_page=3&cursor='.urlencode((string) $first->json('meta.next_cursor')));
 
         $seen = [...collect($first->json('data'))->pluck('id'), ...collect($second->json('data'))->pluck('id')];
-        $this->assertSame($seen, array_values(array_unique($seen)), 'a row was shown twice');
-        $this->assertNotContains($moved, $seen, 'the moved row is expected above the cursor, reachable via Refresh');
-        $this->assertSame($moved, $this->getJson('/api/contacts?per_page=3')->json('data.0.id'));
+        $this->assertNotContains($moved, $seen, 'the moved row is now above the cursor');
+        $this->assertSame($moved, $this->getJson('/api/contacts?per_page=3')->json('data.0.id'), 'Refresh shows it first');
+    }
+
+    public function test_ascending_pages_can_show_a_row_again_when_it_moves_past_the_cursor(): void
+    {
+        $this->actingAsTeamLead();
+        for ($i = 1; $i <= 5; $i++) {
+            Contact::factory()->create()->forceFill(['last_interaction_at' => Carbon::parse('2026-11-01')->addDays($i)])->save();
+        }
+        $all = Contact::orderBy('last_interaction_at')->pluck('id')->all();
+
+        $first = $this->getJson('/api/contacts?per_page=3&direction=asc');
+        $moved = $all[0]; // on page one ("least recently contacted"); gets a new interaction now
+        Contact::whereKey($moved)->update(['last_interaction_at' => '2026-12-01 00:00:00']);
+        $second = $this->getJson('/api/contacts?per_page=3&direction=asc&cursor='.urlencode((string) $first->json('meta.next_cursor')));
+
+        $this->assertContains($moved, collect($first->json('data'))->pluck('id')->all());
+        $this->assertContains($moved, collect($second->json('data'))->pluck('id')->all(), 'live order: it is now among the most recent');
     }
 }

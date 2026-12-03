@@ -20,8 +20,7 @@ use Illuminate\Support\Str;
  * anything failed. "deadlocks" counts deadlock errors that reached this script, i.e. that
  * survived the transaction's own retries; InnoDB's internal count is read by the test.
  *
- * Before the contact row was locked first (InteractionRecorder), 8 processes logging 150
- * interactions each got 859 deadlock errors in 1,200 attempts.
+ * benchmarks/concurrency.php drives this script and records InnoDB's deadlock counter.
  *
  * Writes real rows, so it refuses to run outside local/testing or against a database that
  * is not the dev or test one.

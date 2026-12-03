@@ -97,11 +97,32 @@ demo contacts disappeared after a test run. (ChatGPT flagged the same risk indep
 
 **10. A deadlock in the interaction write path.** Insert first, then update the contact:
 the foreign-key check takes a shared lock on the contact row and the update then needs an
-exclusive one, so two concurrent inserts for one contact deadlock each other. *Measured:*
-8 processes, 859 deadlocks in 1,200 inserts. *Changed:* lock the contact first: 0 in
-1,200. A multi-process test now fails (104 deadlocks) if the lock is removed.
+exclusive one, so two concurrent inserts for one contact deadlock each other. *Measured*
+(`benchmarks/concurrency.php`, 8 processes × 150): InnoDB counted 2,034 deadlocks and 503
+of 1,200 saves failed even after retries. *Changed:* lock the contact first: 0 and 0. The
+multi-process test reads InnoDB's own deadlock counter and fails if the lock is removed.
 
-**11. A new test that polluted the running app's cache.** The first real-Redis test wrote
+**11. Fixes that covered the common path but not every path** (found by the round 2
+review, each confirmed in the code before changing it):
+- the idempotent replay was looked up *before* the locked, re-authorized transaction, so
+  an agent who had lost a contact could still get a replay answered. Now inside it, with
+  a test that fails on the old code;
+- the test-database guard checked configuration, not the live connection, and the
+  concurrency test's cleanup had no guard. Now a test-only MySQL account that cannot reach
+  the demo database, plus `SELECT DATABASE()` checks;
+- the "Refresh" button reset the cursor but did not refetch page one;
+- a 429 after an unconfirmed save unlocked the draft;
+- the 0.5 s Redis timeout bounded one call, not a request: 3.5 s per request with Redis
+  hung. Now a circuit breaker: 0.5 s;
+- "zero deadlocks" was measured as zero errors reaching the caller, which Laravel's retries
+  could hide. Now InnoDB's own counter.
+
+**12. A documentation claim that was false.** "No row is ever shown twice" during live
+keyset pagination is true newest-first and false oldest-first (a contact that gets a new
+interaction moves past the cursor). *Changed:* the docs state the real contract and tests
+pin both directions.
+
+**13. A new test that polluted the running app's cache.** The first real-Redis test wrote
 into the same Redis database as the dev stack, which then served a stale agent directory
 and broke reassignment in the browser. *Changed:* tests use their own Redis databases and
 key prefix. Similarly, the concurrency test's committed rows leaked into later tests until
@@ -137,13 +158,36 @@ points, grouped, with what was done.
 
 | Suggestion | What I did instead |
 |---|---|
-| Move rate limiting to MySQL only, since Redis failover resets counters | Kept Redis with MySQL failover: throttling stays enforced, the one-window reset is documented, and a per-email cap limits it. A MySQL write per API request for rate limiting alone is not worth it for an internal tool |
+| Move rate limiting to MySQL only, since Redis failover resets counters | Round 1: kept Redis with failover for everything. Round 2 pushed back (login security needs a hard bound) and was right: **login** throttling now uses MySQL only, with a per-IP cap added. **API** throttling stays on Redis with MySQL failover, because a MySQL write on every request is not worth it for a 240/min limit |
 | Add a `(created_at, contact_id)` index for the nightly reconcile | Removed the nightly schedule instead: the write path is transactional, so the schedule only re-checked correct data. Reconcile is on demand |
 | Make the scheduler's lock distributed | Same: no scheduler |
 | Require a version on archive and restore | They bump the version (a stale form conflicts) but do not require one: they overwrite no field anyone edited |
 | Sign the cursors | Semantic validation is enough: a forged cursor can only page through rows the user may already see |
 | Blank the list while new results load | Previous rows stay visible, dimmed and inert, so the page does not jump |
-| Snapshot pagination | Documented trade-off plus Refresh (DECISIONS 1) |
+| Snapshot pagination | Documented trade-off plus Refresh (DECISIONS 1). Round 2 agreed, but caught that my "no row is ever shown twice" claim was false (item 12) |
 | "The 0.5 s Redis timeout is not present" | Not a code problem: `config/database.php` was missing from the review bundle |
 
-Round 2 (the corrected code, with the list above) is recorded below.
+### Round 2
+
+The corrected code went back to the same ChatGPT conversation with the list above. Score
+**7.8/10** (from 5.5; security 4 → 7.5, concurrency 4.5 → 8.5), "advance to technical
+interview". It confirmed most round-1 findings fixed, withdrew the Redis-timeout finding,
+and agreed with seven of the eight rejections (the eighth, rate limiting, is above).
+
+What it still found, and what was done (items 11 and 12 above, plus):
+
+| Raised | Change |
+|---|---|
+| Drafts lost when the contact page errors or the user navigates | Drafts live in the store per user and contact; a transient refresh error keeps the page |
+| Another tab switching accounts was not noticed | Identity change detected from the auth state; `/auth/me` revalidates on focus; tabs notify each other |
+| A 403/404 from a write left the record on screen | It now drops the cached record and history |
+| CSRF refresh had no timeout | Aborted after 10 s |
+| Timeline pages could leave a gap after a refetch | Later pages are rebuilt when a boundary moves |
+| A 409 left the detail cache stale; out-of-order responses could overwrite newer data | 409 writes the current record; older versions are ignored |
+| Worker could start on a stale readiness marker | Per-container marker and php-fpm check; Compose gates the worker |
+| No reproducible benchmark evidence | `backend/benchmarks/` with scripts and recorded results; every number in the docs now comes from there or is labelled ad hoc |
+| Stress script had no environment guard; generator could pick missing ids | Guarded; generator seeded and gap-safe |
+
+Not done, on purpose: browser-storage persistence of drafts (customer notes would sit
+unencrypted on shared desks), and instant server-pushed revocation (a 404 on the next
+request is enough for this tool).
