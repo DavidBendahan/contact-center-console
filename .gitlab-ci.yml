@@ -104,7 +104,7 @@ backend:test:
   script:
     - cp .env.example .env && php artisan key:generate --force
     # Bounded wait: a MySQL service that never comes up fails the job in ~2 minutes, not at the job timeout.
-    - for i in $(seq 1 60); do php -r 'new PDO("mysql:host=mysql;port=3306", "app_test", "secret_test");' 2>/dev/null && break; [ "$i" = 60 ] && exit 1; sleep 2; done
+    - for i in $(seq 1 60); do php -r 'try { new PDO("mysql:host=mysql;port=3306", "app_test", "secret_test"); } catch (Throwable) { exit(1); }' && break; [ "$i" = 60 ] && exit 1; sleep 2; done
     # PROCESS lets the concurrency test read InnoDB's deadlock counter (as in init.sql).
     - php -r '(new PDO("mysql:host=mysql;port=3306", "root", "root"))->exec("GRANT PROCESS ON *.* TO \x27app_test\x27@\x27%\x27");'
     - php artisan test --log-junit junit.xml
