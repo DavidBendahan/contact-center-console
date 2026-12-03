@@ -20,9 +20,19 @@ import { identityCheckStarted, sessionExpired } from './sessionEvents'
 interface AuthState {
   user: User | null
   status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable' | 'checking'
+  /**
+   * While 'checking': the sequence number (RTK Query's per-store request counter) of the
+   * first /auth/me sent after the check began. An answer to an older request describes
+   * the session before the change, so it must not end the check. null = none sent yet.
+   */
+  checkFromSeq: number | null
 }
 
-const initialState: AuthState = { user: null, status: 'unknown' }
+const initialState: AuthState = { user: null, status: 'unknown', checkFromSeq: null }
+
+/** An /auth/me answer that predates the identity check in progress. */
+const staleDuringCheck = (state: AuthState, seq: number) =>
+  state.status === 'checking' && (state.checkFromSeq === null || seq < state.checkFromSeq)
 
 const authSlice = createSlice({
   name: 'auth',
@@ -33,20 +43,28 @@ const authSlice = createSlice({
       .addCase(sessionExpired, (state) => {
         state.user = null
         state.status = 'anonymous'
+        state.checkFromSeq = null
       })
       .addCase(identityCheckStarted, (state) => {
-        if (state.status === 'authenticated') state.status = 'checking'
+        if (state.status === 'authenticated') {
+          state.status = 'checking'
+          state.checkFromSeq = null
+        }
       })
-      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload }) => {
+      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload, meta }) => {
+        if (staleDuringCheck(state, meta.seq)) return
         state.user = payload
         state.status = 'authenticated'
+        state.checkFromSeq = null
       })
-      .addMatcher(authApi.endpoints.me.matchPending, (state) => {
+      .addMatcher(authApi.endpoints.me.matchPending, (state, { meta }) => {
         if (state.status === 'unavailable') state.status = 'unknown'
+        if (state.status === 'checking' && state.checkFromSeq === null) state.checkFromSeq = meta.seq
       })
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
         // A cancelled, aborted or condition-skipped request is not an answer from the server.
         if (action.meta.condition || action.meta.aborted) return
+        if (staleDuringCheck(state, action.meta.seq ?? 0)) return
         if (action.payload?.status === 401) {
           state.user = null
           state.status = 'anonymous'

@@ -39,6 +39,17 @@ export function toAppError(error: FetchBaseQueryError | SerializedError | undefi
       }
     }
 
+    // A success status with an unreadable body (cut off by a proxy or a dropped connection):
+    // the write may well have happened. 'UNKNOWN' keeps a retry on the same idempotency key.
+    if (error.status === 'PARSING_ERROR' && error.originalStatus >= 200 && error.originalStatus < 300) {
+      return {
+        status: 'UNKNOWN',
+        code: 'unreadable_response',
+        message: 'The server answered, but the answer could not be read. It may have been saved.',
+        fieldErrors: {},
+      }
+    }
+
     // A proxy error page (nginx 502/504 while PHP is down) is HTML, not our JSON envelope,
     // so RTK Query reports PARSING_ERROR with the real status in originalStatus.
     if (error.status === 'PARSING_ERROR') {

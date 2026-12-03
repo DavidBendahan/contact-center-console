@@ -1,10 +1,10 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Contact } from '../../api/types'
 import { API, server } from '../../test/server'
-import { renderWithApp } from '../../test/render'
+import { renderWithApp, teamLeadUser } from '../../test/render'
 import { ContactDetailPage } from './ContactDetailPage'
 import { contactsApi } from './contactsApi'
 
@@ -161,6 +161,34 @@ describe('ContactDetailPage editing', () => {
     await screen.findByText('This contact is no longer available to you.')
     expect(screen.queryByText('dana@example.com')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
-    expect(store.getState().contactAccess.revoked).toContain(7)
+    expect(store.getState().contactAccess.revoked[7]).toBeDefined()
+  })
+
+  it('a reassignment is checked against the version shown when the confirmation opened', async () => {
+    let current: Contact = { ...base }
+    let sentVersion: unknown = null
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: current })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+      http.get(`${API}/api/agents`, () => HttpResponse.json({ data: [{ id: 2, name: 'Noa Cohen' }, { id: 3, name: 'Yossi Mizrahi' }] })),
+      http.put(`${API}/api/contacts/7/assignment`, async ({ request }) => {
+        sentVersion = ((await request.json()) as { version: number }).version
+        return HttpResponse.json({ message: 'Changed.', code: 'edit_conflict', current }, { status: 409 })
+      }),
+    )
+    const user = userEvent.setup()
+    const { store } = renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id', user: teamLeadUser })
+
+    await screen.findByRole('option', { name: 'Yossi Mizrahi' })
+    await user.selectOptions(screen.getByLabelText('Assigned agent'), '3')
+    await screen.findByRole('dialog')
+
+    // While the dialog is open, a background refresh brings version 4 (someone else saved).
+    current = { ...base, version: 4, company: 'Changed Elsewhere' }
+    await store.dispatch(contactsApi.endpoints.getContact.initiate(7, { forceRefetch: true, subscribe: false }))
+    expect(await screen.findByText('Changed Elsewhere')).toBeInTheDocument()
+
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reassign' }))
+    await vi.waitFor(() => expect(sentVersion).toBe(3))
   })
 })

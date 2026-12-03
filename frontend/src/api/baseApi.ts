@@ -1,5 +1,5 @@
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from '@reduxjs/toolkit/query/react'
-import { sessionExpired } from '../features/auth/sessionEvents'
+import { identityCheckStarted, sessionExpired } from '../features/auth/sessionEvents'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -16,10 +16,15 @@ const rawBaseQuery = fetchBaseQuery({
   // Sanctum SPA authentication: the session lives in an HttpOnly cookie, so no token is
   // ever readable by JavaScript. The XSRF-TOKEN cookie is mirrored into a header.
   credentials: 'include',
-  prepareHeaders: (headers) => {
+  prepareHeaders: (headers, { getState, type }) => {
     headers.set('Accept', 'application/json')
     const xsrf = readCookie('XSRF-TOKEN')
     if (xsrf) headers.set('X-XSRF-TOKEN', xsrf)
+    // Every tab shares one session cookie. Writes say which user this tab acts for, so a
+    // write sent after another tab signed in as someone else is refused (409) instead of
+    // being saved under the other person's name (EnsureExpectedUser on the server).
+    const userId = (getState() as { auth?: { user: { id: number } | null } }).auth?.user?.id
+    if (type === 'mutation' && userId !== undefined) headers.set('X-Expected-User', String(userId))
     return headers
   },
 })
@@ -47,7 +52,8 @@ export function ensureCsrfCookie(timeoutMs: number = CSRF_TIMEOUT_MS): Promise<v
 /**
  * Wraps the base query with two behaviours every endpoint needs:
  *  - a 419 (expired CSRF token) is retried once after refreshing the cookie;
- *  - a 401 on anything except the session probe tells the app the session is gone.
+ *  - a 401 on anything except the session probe tells the app the session is gone;
+ *  - a 409 "session_user_changed" makes the app ask the server who is signed in now.
  */
 const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
   args,
@@ -66,6 +72,10 @@ const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQu
   }
 
   const url = typeof args === 'string' ? args : args.url
+  const errorCode = (result.error?.data as { code?: string } | undefined)?.code
+  if (result.error?.status === 409 && errorCode === 'session_user_changed') {
+    api.dispatch(identityCheckStarted())
+  }
   if (result.error?.status === 401 && !url.endsWith('/auth/me') && !url.endsWith('/auth/login')) {
     api.dispatch(sessionExpired())
   }

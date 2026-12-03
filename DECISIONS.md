@@ -33,7 +33,7 @@ exists, so there is no `COUNT(*)` on the list request.
 **Why.**
 - For the list query shapes this application issues, each page is an index range scan
   that starts at the cursor, so its cost does not grow with depth. Measured at depth
-  200,000: 0.62 ms keyset vs 416 ms `OFFSET` (`benchmarks/`, ARCHITECTURE 4). It depends on the
+  200,000: 0.49 ms keyset vs 394 ms `OFFSET` (`benchmarks/`, ARCHITECTURE 4). It depends on the
   `(…, sort column, id)` indexes; a query MySQL cannot serve from those (an archived-only
   list, for example) falls back to a sort, which is acceptable because that set is small.
 - NULL handling is explicit. MySQL orders `NULL` as the smallest value; the seek
@@ -68,7 +68,7 @@ times larger than contacts.
 
 **Options.**
 1. `JOIN` + `GROUP BY` + `MAX(occurred_at)` at query time. Always correct; reads all
-   2,005,995 interaction rows to return 26 (measured: 12.3 s; 1.5 s with other plans).
+   2,005,995 interaction rows to return 26 (measured: 12.4 s; 1.5 s with other plans).
 2. A correlated subquery per row: the same work, harder to see.
 3. A denormalised, indexed `contacts.last_interaction_at`, maintained on write.
 4. A separate summary table: option 3 plus a join.
@@ -87,8 +87,8 @@ COMMIT
 ```
 
 **Why.**
-- The list never touches `interactions`: 0.54 ms for the first page at 250k contacts,
-  against 12.3 s for the aggregate (`benchmarks/results`).
+- The list never touches `interactions`: 0.36 ms for the first page at 250k contacts,
+  against 12.4 s for the aggregate (`benchmarks/results`).
 - Same transaction, not a queue: an agent who logs a call and then sees the old order
   would rightly report a bug.
 - "Only move forward" makes back-dated interactions correct without reading the row.
@@ -350,8 +350,13 @@ the trusted-proxy list must be set to that balancer only.
 On the client: the CSRF refresh is checked (a failed refresh is an error, not a silent
 success), shared between concurrent requests, and aborted after 10 s; a 419 refreshes and
 retries once; a 401 ends the session; an unreachable `/auth/me` on first load is shown as
-"could not check your session" with Retry, not as signed out, and a failed background
-revalidation keeps the current session.
+"could not check your session" with Retry, not as signed out. A failed focus or reconnect
+revalidation keeps the current session; a failed check started by an identity change
+(another tab, or a refused write below) does not, and offers Retry. Every write carries
+`X-Expected-User` (the user the tab acts for); if the shared session cookie now belongs to
+someone else, the server refuses the write with 409 `session_user_changed`, so a write or
+its 419 retry can never be saved under another user's name, and the tab re-checks who is
+signed in.
 
 ---
 
@@ -374,16 +379,21 @@ and small slices for client state.
   "unavailable" state), `contactFilters` (search, filters, sort and the keyset cursor
   stack) and `interactionDrafts` (unsent or unconfirmed notes, per user and contact).
 - **Session boundaries**: a listener clears every cached response, the filters and the
-  drafts whenever the signed-in user id changes, whatever caused it: expiry, logout, a
+  drafts whenever the signed-in identity (user id and role) changes, whatever caused it: expiry, logout, a
   login as someone else, or an `/auth/me` revalidation answering with another user. The
   `/auth/me` query stays subscribed, so it revalidates on window focus and reconnect, and
   a tab that logs in or out tells the others over a `BroadcastChannel`, because all tabs
-  share one session cookie. `resetApiState` also aborts requests in flight. A logout the
-  server did not confirm is reported, not faked.
+  share one session cookie. While such a check runs, an `/auth/me` answer to a request sent
+  BEFORE the check began is ignored (RTK Query joins a running request even when asked to
+  force a refetch, so the listener waits for it and sends a new one). `resetApiState` also
+  aborts requests in flight. A logout the server did not confirm is reported, not faked.
 - **Access revocation**: a 404 for a contact (from a read or any write) marks it as no
   longer visible to this user (`contactAccessSlice`). The page then hides the record, its
   history and the draft form at once, without waiting for a refetch (which could fail for
-  unrelated reasons), and shows it again only after a fresh, successful load. A 403 is
+  unrelated reasons), and shows it again only after a successful load SENT AFTER the 404
+  (requests are ordered by RTK Query's request sequence number; a slower, older load or a
+  late mutation response cannot bring it back). The contacts list skips revoked rows too,
+  including cached pages. A 403 is
   "visible, but you may not do that", so it only triggers a refetch. Timeline reads are
   scoped to the user's visible contacts inside the same query on the server.
 - **Mutation responses and the cache**: a 409 writes the record as it is now into the cache,
@@ -391,8 +401,9 @@ and small slices for client state.
   (an edit and a reassignment can answer out of order). This covers mutation responses
   only; ordinary refetches replace the cache as usual, and `last_interaction_at` changes
   without a version bump.
-- **Errors** are normalised once (`api/errors.ts`) and rendered by one `ErrorBanner`. 401,
-  403 and 404 hide the record and history; any other failure of a background refresh keeps
+- **Errors** are normalised once (`api/errors.ts`) and rendered by one `ErrorBanner`. A 401
+  ends the session and a 404 hides the record and history; a success status with an
+  unreadable body counts as "may have been saved" (the interaction form keeps its key); any other failure of a background refresh keeps
   the last loaded data on screen with a warning, so forms and drafts are not torn down.
 
 **Why.** It removes the boilerplate where bugs hide; the slices that remain hold genuinely

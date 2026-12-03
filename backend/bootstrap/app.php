@@ -2,6 +2,7 @@
 
 use App\Exceptions\EditConflictException;
 use App\Exceptions\IdempotencyKeyReusedException;
+use App\Exceptions\SessionUserChangedException;
 use App\Http\Middleware\AssignRequestId;
 use App\Http\Resources\ContactResource;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -55,12 +56,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*') || $request->expectsJson());
 
         // Expected outcomes of normal use, not bugs: keep them out of the error log.
-        $exceptions->dontReport([EditConflictException::class, IdempotencyKeyReusedException::class]);
+        $exceptions->dontReport([EditConflictException::class, IdempotencyKeyReusedException::class, SessionUserChangedException::class]);
 
         $exceptions->render(function (EditConflictException $e, Request $request) use ($errorResponse) {
             return $errorResponse($request, 409, 'edit_conflict', $e->getMessage(), [
                 'current' => (new ContactResource($e->current))->resolve($request),
             ]);
+        });
+
+        $exceptions->render(function (SessionUserChangedException $e, Request $request) use ($errorResponse) {
+            return $errorResponse($request, 409, 'session_user_changed', $e->getMessage());
         });
 
         $exceptions->render(function (IdempotencyKeyReusedException $e, Request $request) use ($errorResponse) {

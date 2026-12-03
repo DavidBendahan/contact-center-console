@@ -178,4 +178,27 @@ class InteractionTest extends TestCase
         $this->postInteraction($body, $key)->assertNotFound()->assertJsonMissingPath('data');
         $this->assertSame(1, Interaction::count());
     }
+
+    public function test_a_write_for_a_user_who_is_no_longer_signed_in_is_refused(): void
+    {
+        // Another tab of the same browser signed in as someone else: the session cookie now
+        // belongs to $other, but this tab still acts for $this->agent and says so.
+        $other = User::factory()->create();
+        Contact::query()->whereKey($this->contact->id)->update(['assigned_agent_id' => $other->id]);
+        $this->actingAsAgent($other);
+
+        $body = ['type' => 'phone', 'note' => 'Called about invoice'];
+        $this->postJson("/api/contacts/{$this->contact->id}/interactions", $body, [
+            'Idempotency-Key' => (string) Str::uuid(),
+            'X-Expected-User' => (string) $this->agent->id,
+        ])->assertStatus(409)->assertJsonPath('code', 'session_user_changed');
+        $this->assertSame(0, Interaction::query()->count());
+
+        // Reads are not refused (they change nothing), and a matching header passes.
+        $this->getJson("/api/contacts/{$this->contact->id}", ['X-Expected-User' => (string) $this->agent->id])->assertOk();
+        $this->postJson("/api/contacts/{$this->contact->id}/interactions", $body, [
+            'Idempotency-Key' => (string) Str::uuid(),
+            'X-Expected-User' => (string) $other->id,
+        ])->assertCreated();
+    }
 }

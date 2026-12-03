@@ -27,6 +27,8 @@ Caveats, so the numbers are read for what they are:
   Plans should match (same optimizer generation); absolute times will not.
 - The deadlock counter `concurrency.php` reads is server-wide; another workload on the same
   MySQL would add to it.
+- Sub-millisecond medians move between runs (two runs on the same data gave 0.36 and
+  0.65 ms for the same page): read them as "under 1 ms, from an index", not as exact values.
 - One process, warm buffer pool, no concurrent load: they show query shape (rows read,
   index used, sort or no sort), not production capacity.
 - The volume generator is seeded, so rows are the same on every run, but dates are

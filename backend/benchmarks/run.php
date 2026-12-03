@@ -22,6 +22,7 @@
  * are relative to the moment it ran.
  */
 
+use App\Models\Contact;
 use App\Models\User;
 use App\Services\ContactListQuery;
 use App\Services\ContactStats;
@@ -50,6 +51,10 @@ $lead = User::where('role', 'team_lead')->firstOrFail();
 $agent = User::where('role', 'agent')->withCount('assignedContacts')->orderByDesc('assigned_contacts_count')->firstOrFail();
 $busiest = (int) DB::table('interactions')->select('contact_id')->groupBy('contact_id')->orderByRaw('COUNT(*) DESC')->value('contact_id');
 $list = app(ContactListQuery::class);
+$timelineContact = Contact::withTrashed()->findOrFail($busiest);
+$timelineOwner = $timelineContact->assigned_agent_id !== null
+    ? User::findOrFail($timelineContact->assigned_agent_id)
+    : User::where('role', 'team_lead')->firstOrFail();
 
 /** Runs $fn and returns the first SELECT it issued on `contacts` or `interactions`, with bindings inlined. */
 function capture(Closure $fn): string
@@ -104,8 +109,16 @@ $scenarios = [
     'Agent, search with no match' => capture(fn () => $page($agent, ['search' => 'no-such-contact-zz'])),
     'Team lead, status counts (no filter)' => capture(fn () => app(ContactStats::class)->forUser($lead, [])),
     'Agent, status counts' => capture(fn () => app(ContactStats::class)->forUser($agent, [])),
-    'Timeline, first page of the busiest contact' => capture(fn () => DB::table('interactions')->where('contact_id', $busiest)
-        ->orderByDesc('occurred_at')->orderByDesc('id')->limit(21)->get()),
+    // The same statement InteractionController::index() issues, for the contact's own agent
+    // (the agent path is the one with the visibility subquery doing real work).
+    'Timeline, first page of the busiest contact' => capture(function () use ($timelineContact, $timelineOwner) {
+        return KeysetPaginator::paginate(
+            query: $timelineContact->interactions()->getQuery()
+                ->whereIn('contact_id', Contact::withTrashed()->visibleTo($timelineOwner)->whereKey($timelineContact->id)->select('id'))
+                ->with('author:id,name'),
+            sortColumn: 'occurred_at', direction: 'desc', perPage: 20, cursorToken: null, cursorSortName: 'occurred_at',
+        );
+    }),
     // Naive alternatives, for comparison (not used by the application):
     'NAIVE: OFFSET 200,000 (created_at)' => 'select * from `contacts` where `archived_at` is null order by `created_at` desc, `id` desc limit 26 offset 200000',
     'NAIVE: sort by MAX(interactions.occurred_at)' => 'select `contacts`.*, max(`interactions`.`occurred_at`) as `last_at` from `contacts` left join `interactions` on `interactions`.`contact_id` = `contacts`.`id` where `contacts`.`archived_at` is null group by `contacts`.`id` order by `last_at` desc, `contacts`.`id` desc limit 26',

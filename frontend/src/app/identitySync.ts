@@ -1,4 +1,3 @@
-import { authApi } from '../features/auth/authApi'
 import { identityCheckStarted } from '../features/auth/sessionEvents'
 import { IDENTITY_CHANNEL } from './sessionListener'
 import type { AppStore } from './store'
@@ -18,8 +17,7 @@ export function startIdentitySync(store: AppStore): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {}
   const channel = new BroadcastChannel(IDENTITY_CHANNEL)
   channel.onmessage = () => {
-    store.dispatch(identityCheckStarted())
-    void store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
+    store.dispatch(identityCheckStarted()) // identityCheckListener asks /auth/me afresh
   }
   return () => channel.close()
 }

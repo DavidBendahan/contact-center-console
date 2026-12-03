@@ -8,6 +8,7 @@ import { formatDate, formatRelative } from '../../lib/format'
 import { ContactFilters } from './ContactFilters'
 import { filtersRefreshed, nextPage, previousPage, selectListParams, selectPageNumber } from './contactFiltersSlice'
 import { contactsApi, useContactStatsQuery, useListContactsQuery } from './contactsApi'
+import { selectRevokedIds } from './contactAccessSlice'
 
 export function ContactsListPage() {
   const dispatch = useAppDispatch()
@@ -23,7 +24,10 @@ export function ContactsListPage() {
   // While new filters load, the previous rows stay visible but dimmed and inert, so nothing
   // from the old result can be opened by mistake.
   const stale = currentData === undefined && data !== undefined
-  const contacts = (currentData ?? data)?.data ?? []
+  const revoked = useAppSelector(selectRevokedIds)
+  // A contact the server has refused since this page was cached is not shown again from
+  // the cache; it comes back only if a fresh load returns it (contactAccessSlice).
+  const contacts = ((currentData ?? data)?.data ?? []).filter((c) => revoked[c.id] === undefined)
   const nextCursor = data?.meta.next_cursor ?? null
 
   return (

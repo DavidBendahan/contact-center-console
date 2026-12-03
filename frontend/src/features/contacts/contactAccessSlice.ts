@@ -17,24 +17,35 @@ import { contactsApi } from './contactsApi'
  * Cleared on any identity change (sessionListener).
  */
 interface ContactAccessState {
-  revoked: number[]
+  /**
+   * Contact id -> sequence number (RTK Query's per-store request counter) of the request
+   * whose 404 revoked it. Only a GET of that contact SENT AFTER that request can restore
+   * it: an older GET still in flight describes the time before the revocation.
+   */
+  revoked: Record<number, number>
 }
 
 const notFound = (action: { payload?: unknown }) =>
   typeof action.payload === 'object' && action.payload !== null && 'status' in action.payload && action.payload.status === 404
 
+const revoke = (state: ContactAccessState, id: number, seq: number | undefined) => {
+  state.revoked[id] = Math.max(state.revoked[id] ?? 0, seq ?? 0)
+}
+
 const slice = createSlice({
   name: 'contactAccess',
-  initialState: { revoked: [] } as ContactAccessState,
+  initialState: { revoked: {} } as ContactAccessState,
   reducers: {
     contactAccessCleared() {
-      return { revoked: [] }
+      return { revoked: {} }
     },
   },
   extraReducers: (builder) => {
     builder
       .addMatcher(contactsApi.endpoints.getContact.matchFulfilled, (state, action) => {
-        state.revoked = state.revoked.filter((id) => id !== action.meta.arg.originalArgs)
+        const id = action.meta.arg.originalArgs
+        const since = state.revoked[id]
+        if (since !== undefined && action.meta.seq > since) delete state.revoked[id]
       })
       .addMatcher(
         isAnyOf(
@@ -43,22 +54,19 @@ const slice = createSlice({
           contactsApi.endpoints.restoreContact.matchRejected,
         ),
         (state, action) => {
-          const id = action.meta.arg.originalArgs
-          if (notFound(action) && !state.revoked.includes(id)) state.revoked.push(id)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs, action.meta.seq)
         },
       )
       .addMatcher(
         isAnyOf(contactsApi.endpoints.updateContact.matchRejected, contactsApi.endpoints.assignContact.matchRejected),
         (state, action) => {
-          const id = action.meta.arg.originalArgs.id
-          if (notFound(action) && !state.revoked.includes(id)) state.revoked.push(id)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.id, action.meta.seq)
         },
       )
       .addMatcher(
         isAnyOf(interactionsApi.endpoints.createInteraction.matchRejected, interactionsApi.endpoints.listInteractions.matchRejected),
         (state, action) => {
-          const id = action.meta.arg.originalArgs.contactId
-          if (notFound(action) && !state.revoked.includes(id)) state.revoked.push(id)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.contactId, action.meta.seq)
         },
       )
   },
@@ -67,4 +75,5 @@ const slice = createSlice({
 export const { contactAccessCleared } = slice.actions
 export default slice.reducer
 
-export const selectAccessRevoked = (state: RootState, contactId: number) => state.contactAccess.revoked.includes(contactId)
+export const selectAccessRevoked = (state: RootState, contactId: number) => state.contactAccess.revoked[contactId] !== undefined
+export const selectRevokedIds = (state: RootState) => state.contactAccess.revoked

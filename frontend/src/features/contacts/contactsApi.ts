@@ -126,6 +126,9 @@ export const {
  */
 export function upsertContactIfNewer(id: number, contact: Contact) {
   return (dispatch: AppDispatch, getState: () => RootState) => {
+    // A contact the server has since refused (a 404) stays hidden: a late mutation response
+    // must not put it back in the cache (contactAccessSlice).
+    if (getState().contactAccess.revoked[id] !== undefined) return Promise.resolve()
     const cached = contactsApi.endpoints.getContact.select(id)(getState()).data
     if (cached && cached.version > contact.version) return Promise.resolve()
     return dispatch(contactsApi.util.upsertQueryData('getContact', id, contact))

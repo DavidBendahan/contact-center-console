@@ -59,6 +59,15 @@ gets a clear 422 instead of a silent override; nginx answers in 3 s when PHP is 
 (the UI waited 15 s); and nginx's HTML error pages are shown as "server not reachable"
 instead of a generic error.
 
+Round 4 (each fix is guarded by a test that fails without it): an `/auth/me` answer sent
+before an identity check could end it; a write or its 419 retry could be saved under
+another user after a different sign-in in another tab (now refused by the server with
+409); an older load or a late mutation response could un-hide a revoked contact, and the
+list still showed it; a 201 with an unreadable body unlocked the interaction draft; a
+reassignment used the version current at confirm time, not the one shown. The timeline
+benchmark now measures the controller's exact statement, and all benchmark numbers come
+from one new run.
+
 ## 5. Independent review (ChatGPT)
 
 | Round | Score | Verdict |
@@ -66,6 +75,7 @@ instead of a generic error.
 | 1 | 5.5/10 | Several P0s: tests could wipe data, an agent could write after losing access, a 409 could leak a record, stale data after session expiry |
 | 2 | 7.8/10 | Advance to interview; remaining gaps in replay authorization, test-data safety, frontend state |
 | 3 | 8.4/10 | Advance to interview; "make these final targeted corrections and stop" |
+| 4 | 8.3/10 | Advance to interview, not "approve as is": cross-tab and stale-response races in the frontend, and section 3 above still to be written |
 
 Almost every finding was accepted and fixed with a test. Suggestions rejected or changed,
 and why:

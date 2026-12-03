@@ -47,13 +47,13 @@ Every non-trivial index, the query it serves, and what was measured:
 
 | Index | Serves | Measured (250k / 2M) |
 |---|---|---|
-| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list by most recent interaction (the most common query) | Agent, first page: 0.69 ms; agent + status filter: 0.86 ms |
+| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list by most recent interaction (the most common query) | Agent, first page: 0.45 ms; agent + status filter: 0.60 ms |
 | `contacts (assigned_agent_id, archived_at, created_at, id)` | Agent's list by creation date | same shape |
-| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status; covering index for status counts | Team lead, `status=pending`, first page: 0.69 ms |
+| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status; covering index for status counts | Team lead, `status=pending`, first page: 0.36 ms |
 | `contacts (status, archived_at, created_at, id)` | Same, by creation date | |
-| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.54 ms |
-| `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.62 ms |
-| `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | Busiest contact's first page: 0.27 ms |
+| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.36 ms |
+| `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.49 ms |
+| `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | Busiest contact's first page, the controller's exact statement including the visibility subquery: 0.84 ms (an index lookup reading 21 rows) |
 | unique `interactions (contact_id, idempotency_key)` | Retry safety, enforced by the database (DECISIONS 3) | |
 | `users (role, name)` | Agent directory | |
 
@@ -72,14 +72,14 @@ Where they do **not** help, stated rather than left to be found:
   index would remove it if it ever showed in the slow log.
 - **Archived list** (`archived_at IS NOT NULL`) is a range, so it sorts. Archived contacts
   are a small set; acceptable.
-- **Status counts**: team lead unfiltered 527 ms, agent 121 ms (benchmarks). The team
+- **Status counts**: team lead unfiltered 506 ms, agent 122 ms (benchmarks). The team
   lead's plan aggregates through a temporary table; a covering scan of the status index
   was faster in an ad hoc test (86 ms). Cached for 30 s and computed beside the list, not
   in it, so I left it; the fix if it shows up in p95 is an index hint on that one query or
   a small counter table.
 - **Search**: `LIKE '%term%'` cannot use a B-tree. A team-lead search that matches nothing
-  scans all 250k rows: 558 ms. Inside one agent's scope it is bounded by their contacts
-  (122 ms for the 50k-contact test agent). When team-lead search
+  scans all 250k rows: 604 ms. Inside one agent's scope it is bounded by their contacts
+  (116 ms for the 50k-contact test agent). When team-lead search
   becomes a real workflow: a MySQL `FULLTEXT` index (ngram parser) on name, email and
   company plus a prefix-indexed E.164 phone column. Not Elasticsearch for one screen.
 
@@ -96,8 +96,8 @@ in the forty-times-larger table. This codebase denormalises it onto
 
 | First page of 26, sorted by most recent interaction | Rows read | Time |
 |---|---|---|
-| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | 12.3 s (1.5 s in an ad hoc run with a different plan) |
-| Denormalised indexed column (this code) | 26 | 0.54 ms |
+| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | 12.4 s (1.5 s in an ad hoc run with a different plan) |
+| Denormalised indexed column (this code) | 26 | 0.36 ms |
 
 The gap grows with the interactions table, which is exactly the operational scenario in
 section 11.
@@ -108,8 +108,8 @@ section 11.
 
 | Sorted by creation date, at depth 200,000 | Time |
 |---|---|
-| `LIMIT 26 OFFSET 200000` (reads 200,026 rows, discards 200,000) | 416 ms |
-| Keyset: continue after `(created_at, id)` of the last row | 0.62 ms |
+| `LIMIT 26 OFFSET 200000` (reads 200,026 rows, discards 200,000) | 394 ms |
+| Keyset: continue after `(created_at, id)` of the last row | 0.49 ms |
 
 Keyset cost is flat for the indexed query shapes above. Pages follow the live order rather
 than a snapshot: a contact whose sort key changes between page requests can be skipped or
@@ -235,12 +235,12 @@ Would add before production:
 |---|---|
 | MySQL down | 500 with the standard envelope and request id; the UI shows a retryable error. The app cannot answer correctly without its source of truth, so it fails fast. The container bootstrap gives up after 2 minutes with an actionable message instead of hanging |
 | Redis down or hung | Cache recomputes from MySQL; a hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it; API throttling continues in MySQL; login throttling is in MySQL anyway; sessions unaffected; queue dispatch fails with a message and `--sync` works |
-| PHP-FPM down or restarting | nginx answers 504 within 3 s (`fastcgi_connect_timeout`); the UI shows "The server is not reachable right now" with Try again (measured: 3.5 s, was 15 s before the timeout was set) |
+| PHP-FPM down or restarting | nginx answers 502 or 504 within 3 s (`fastcgi_connect_timeout`); the UI shows "The server is not reachable right now" with Try again (measured: 3.5 s, was 15 s before the timeout was set) |
 | Queue worker down | Reconciliation lags. The interactive path never depends on it |
 | Lock contention on a busy contact | Writers queue on the contact row; transient lock errors are retried up to 3 times |
 | A retried POST, or a response lost after commit | Idempotency key + fingerprint, checked under the contact lock: one interaction. The UI says "could not confirm", keeps the draft and its key (until a confirmed answer or Discard, whatever later attempts answer), and offers Retry or Discard |
 | Two people editing | 409 with the current record; only changed fields are sent; the UI shows the diff and the person decides |
-| Access lost mid-session (reassigned, archived) | Writes and replays re-authorize on the locked row: 404, never the record's new contents. A 403/404 from a write drops the cached record and history from the page |
+| Access lost mid-session (reassigned, archived) | Writes and replays re-authorize on the locked row: 404, never the record's new contents. A 404 from any request hides the record and history (and the row in the list) until a newer load succeeds; a 403 from a write triggers a refetch |
 | Session expired, or another tab switched accounts | 401 ends the session; `/auth/me` revalidates on focus and when another tab announces a login or logout; any change of user clears all cached data and drafts. 419 refreshes CSRF (bounded at 10 s) and retries once |
 | Sign-out request fails | The UI says sign-out was not confirmed and offers Retry, instead of showing a login screen a refresh would undo |
 
@@ -295,10 +295,10 @@ favourite hypothesis.
 
 | Cause | Signature |
 |---|---|
-| List sorts by an aggregate over interactions | Slow only with "most recent interaction" sort; millions examined for 26 sent; temporary table + filesort. Measured here: 12.3 s vs 0.54 ms |
-| `OFFSET` pagination | Slower with depth, getting worse gradually; fine on page one. Measured: 416 ms at depth 200k |
-| Status counts | `/stats` slow, list itself fine; team lead unfiltered 527 ms here, worse on a cold cache or with Redis down |
-| Search scan | Slow only with a search term, scaling with contacts not interactions (558 ms worst case here) |
+| List sorts by an aggregate over interactions | Slow only with "most recent interaction" sort; millions examined for 26 sent; temporary table + filesort. Measured here: 12.4 s vs 0.36 ms |
+| `OFFSET` pagination | Slower with depth, getting worse gradually; fine on page one. Measured: 394 ms at depth 200k |
+| Status counts | `/stats` slow, list itself fine; team lead unfiltered 506 ms here, worse on a cold cache or with Redis down |
+| Search scan | Slow only with a search term, scaling with contacts not interactions (604 ms worst case here) |
 | Buffer-pool pressure | Everything a bit slower, more disk reads, hit rate dropping as interactions grow |
 | Hot-row lock contention | Latency spikes during busy periods, lock waits on `contacts` rows |
 | Plan regression | A previously fast statement changes plan after growth; `EXPLAIN` differs from the known-good plan |

@@ -35,4 +35,25 @@ describe('ContactsListPage', () => {
     expect(await screen.findByText('Omer Katz')).toBeInTheDocument()
     expect(listRequests).toBe(before + 1)
   })
+
+  it('does not show a contact the server has refused since, even from a cached page', async () => {
+    server.use(
+      http.get(`${API}/api/contacts`, () => HttpResponse.json({ data: [row(1, 'Dana Levi'), row(5, 'Revoked Person')], meta: { next_cursor: null, per_page: 25 } })),
+      http.get(`${API}/api/contacts/stats`, () => HttpResponse.json({ data: { new: 0, active: 2, pending: 0, resolved: 0 } })),
+    )
+    const { store } = renderWithApp(<ContactsListPage />)
+    expect(await screen.findByText('Revoked Person')).toBeInTheDocument()
+
+    // A 404 for contact 5 elsewhere (it was reassigned): the slice records the revocation.
+    store.dispatch({ type: 'contactAccess/contactAccessCleared' })
+    store.dispatch({
+      type: 'api/executeQuery/rejected',
+      payload: { status: 404, data: { message: 'Not found.', code: 'not_found' } },
+      meta: { arg: { endpointName: 'getContact', originalArgs: 5, type: 'query' }, requestStatus: 'rejected', rejectedWithValue: true, seq: 99 },
+      error: { message: 'Rejected' },
+    })
+
+    expect(await screen.findByText('Dana Levi')).toBeInTheDocument()
+    expect(screen.queryByText('Revoked Person')).not.toBeInTheDocument()
+  })
 })

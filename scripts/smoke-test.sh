@@ -22,7 +22,7 @@ call() {
   local jar="$1" method="$2" path="$3" body="${4:-}" extra="${5:-}" raw token
   raw="$(awk '$6 == "XSRF-TOKEN" { print $7 }' "$jar" 2>/dev/null | tail -1)"
   token="$(printf '%b' "${raw//%/\\x}")"   # the cookie is URL-encoded; the header must not be
-  curl -s -o "$WORK/body" -D "$WORK/headers" -w '%{http_code}' -X "$method" \
+  curl -s --connect-timeout 5 --max-time 20 -o "$WORK/body" -D "$WORK/headers" -w '%{http_code}' -X "$method" \
     -b "$jar" -c "$jar" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" \
     -H 'Accept: application/json' -H 'Content-Type: application/json' \
     ${token:+-H "X-XSRF-TOKEN: $token"} ${extra:+-H "$extra"} \
@@ -30,11 +30,12 @@ call() {
 }
 
 login() {  # login <jar> <email>
-  curl -s -o /dev/null -b "$1" -c "$1" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" "$BASE/sanctum/csrf-cookie"
+  curl -s --connect-timeout 5 --max-time 20 -o /dev/null -b "$1" -c "$1" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" "$BASE/sanctum/csrf-cookie"
   call "$1" POST /api/auth/login "{\"email\":\"$2\",\"password\":\"password\"}"
 }
 
 first_id() { sed -n 's/^{"data":\[{"id":\([0-9]*\).*/\1/p' "$WORK/body"; }
+data_id() { sed -n 's/^{"data":{"id":\([0-9]*\).*/\1/p' "$WORK/body"; }
 expect() { [ "$1" = "$2" ] && pass "$3 ($1)" || fail "$3: expected $2, got $1 $(head -c 200 "$WORK/body")"; }
 
 echo "Smoke test against $BASE"
@@ -54,16 +55,22 @@ OWN="$(first_id)"
 KEY="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)"
 NOTE='{"type":"phone","note":"Smoke test call"}'
 expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" "$NOTE" "Idempotency-Key: $KEY")" 201 "interaction created"
-expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" "$NOTE" "Idempotency-Key: $KEY")" 200 "same key replayed, not duplicated"
+FIRST="$(data_id)"
+expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" "$NOTE" "Idempotency-Key: $KEY")" 200 "same key replayed"
 grep -qi '^idempotent-replayed: true' "$WORK/headers" && pass "Idempotent-Replayed header" || fail "Idempotent-Replayed header missing"
+[ -n "$FIRST" ] && [ "$(data_id)" = "$FIRST" ] && pass "replay returns the original interaction (id $FIRST)" || fail "replay returned a different interaction"
+call "$AGENT" GET "/api/contacts/$OWN/interactions?per_page=100" >/dev/null
+COPIES="$(grep -o '"note":"Smoke test call"' "$WORK/body" | wc -l)"
+[ "$COPIES" -ge 1 ] && [ "$(grep -o "\"id\":$FIRST," "$WORK/body" | wc -l)" = 1 ] && pass "the timeline holds that interaction once" || fail "timeline check failed"
 expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" '{"type":"phone","note":"different"}' "Idempotency-Key: $KEY")" 422 "same key, different request refused"
 
 expect "$(call "$AGENT" GET "/api/contacts/$FOREIGN")" 404 "agent cannot read a contact that is not theirs"
 expect "$(call "$AGENT" PATCH "/api/contacts/$FOREIGN" '{"version":1,"name":"x"}')" 404 "agent cannot edit it either"
 expect "$(call "$AGENT" PUT "/api/contacts/$OWN/assignment" '{"agent_id":null,"version":1}')" 403 "agent cannot reassign"
 expect "$(call "$AGENT" DELETE "/api/contacts/$OWN")" 403 "agent cannot archive"
+expect "$(call "$AGENT" PATCH "/api/contacts/$OWN" '{"version":1,"company":"x"}' "X-Expected-User: 999999")" 409 "write for a user who is not the session's user refused"
 
-expect "$(curl -s -o /dev/null -w '%{http_code}' -X POST -b "$AGENT" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" \
+expect "$(curl -s --connect-timeout 5 --max-time 20 -o /dev/null -w '%{http_code}' -X POST -b "$AGENT" -H "Origin: $ORIGIN" -H "Referer: $ORIGIN/" \
   -H 'Accept: application/json' -H 'Content-Type: application/json' --data '{}' "$BASE/api/auth/logout")" 419 "write without CSRF token refused"
 
 expect "$(call "$AGENT" POST /api/auth/logout)" 204 "agent signs out"

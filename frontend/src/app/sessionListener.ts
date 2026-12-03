@@ -1,7 +1,7 @@
 import { createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit'
 import { baseApi } from '../api/baseApi'
 import { authApi } from '../features/auth/authApi'
-import { sessionExpired } from '../features/auth/sessionEvents'
+import { identityCheckStarted, sessionExpired } from '../features/auth/sessionEvents'
 import { contactAccessCleared } from '../features/contacts/contactAccessSlice'
 import { filtersRefreshed, filtersReset } from '../features/contacts/contactFiltersSlice'
 import { draftsCleared } from '../features/interactions/interactionDraftsSlice'
@@ -40,6 +40,24 @@ sessionListener.startListening({
     api.dispatch(filtersReset())
     api.dispatch(draftsCleared())
     api.dispatch(contactAccessCleared())
+  },
+})
+
+/**
+ * Something says the session may belong to someone else now (another tab logged in or out,
+ * or the server refused a write for the user this tab acts for). Ask /auth/me with a NEW
+ * request. RTK Query joins a request that is already running, even with forceRefetch, and
+ * that request was sent before the change, so wait for it first; authSlice ignores its
+ * answer while checking.
+ */
+export const identityCheckListener = createListenerMiddleware()
+
+identityCheckListener.startListening({
+  actionCreator: identityCheckStarted,
+  effect: async (_action, api) => {
+    const running = api.dispatch(authApi.util.getRunningQueryThunk('me', undefined))
+    if (running) await running
+    await api.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
   },
 })
 
