@@ -24,7 +24,7 @@ class ListContactsRequest extends FormRequest
             'search' => ['nullable', 'string', 'max:100'],
             'status' => ['nullable', Rule::enum(ContactStatus::class)],
             'agent_id' => ['nullable', function (string $attribute, mixed $value, \Closure $fail): void {
-                if ($value !== 'unassigned' && ! ctype_digit((string) $value)) {
+                if ($value !== 'unassigned' && ! (is_string($value) && ctype_digit($value)) && ! (is_int($value) && $value > 0)) {
                     $fail('The agent filter must be an agent id or "unassigned".');
                 }
             }],

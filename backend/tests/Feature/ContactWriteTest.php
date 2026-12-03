@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Contact;
 use App\Models\User;
+use App\Services\ContactUpdater;
+use Illuminate\Auth\Access\AuthorizationException;
 use Tests\TestCase;
 
 class ContactWriteTest extends TestCase
@@ -107,5 +109,47 @@ class ContactWriteTest extends TestCase
         $this->patchJson("/api/contacts/{$contact->id}", ['name' => 'No version'])->assertStatus(422)->assertJsonValidationErrors('version');
         $this->patchJson("/api/contacts/{$contact->id}", ['version' => 1, 'assigned_agent_id' => null])
             ->assertStatus(422)->assertJsonValidationErrors('assigned_agent_id');
+    }
+
+    public function test_an_edit_racing_an_archive_is_refused_not_applied(): void
+    {
+        $lead = User::factory()->teamLead()->create();
+        $contact = Contact::factory()->create(['name' => 'Before']);
+        $loaded = Contact::findOrFail($contact->id); // authorized while still active
+        $contact->delete(); // archived by someone else in between
+
+        try {
+            app(ContactUpdater::class)->update($loaded, $lead, 'update', ['name' => 'After'], 1);
+            $this->fail('An archived contact was edited.');
+        } catch (AuthorizationException) {
+            $this->assertSame('Before', Contact::withTrashed()->find($contact->id)?->name);
+        }
+    }
+
+    /** The 409 body carries the current record, so it must never reach someone who lost access. */
+    public function test_an_agent_who_lost_the_contact_gets_404_not_a_conflict_with_its_new_data(): void
+    {
+        $agent = User::factory()->create();
+        $contact = Contact::factory()->create(['assigned_agent_id' => $agent->id]);
+        $loaded = Contact::findOrFail($contact->id);
+        $contact->forceFill(['assigned_agent_id' => User::factory()->create()->id, 'version' => 2, 'company' => 'New owner notes'])->save();
+
+        try {
+            app(ContactUpdater::class)->update($loaded, $agent, 'update', ['name' => 'x'], 1);
+            $this->fail('Expected the agent to be refused.');
+        } catch (AuthorizationException $e) {
+            $this->assertSame(404, $e->status());
+        }
+    }
+
+    public function test_archiving_bumps_the_version_so_an_open_edit_form_conflicts_after_restore(): void
+    {
+        $contact = Contact::factory()->create();
+        $this->actingAsTeamLead();
+
+        $this->deleteJson("/api/contacts/{$contact->id}")->assertNoContent();
+        $this->postJson("/api/contacts/{$contact->id}/restore")->assertOk()->assertJsonPath('data.version', 3);
+
+        $this->patchJson("/api/contacts/{$contact->id}", ['version' => 1, 'name' => 'From a stale form'])->assertStatus(409);
     }
 }

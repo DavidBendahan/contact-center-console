@@ -1,10 +1,5 @@
 <?php
 
-use Illuminate\Support\Facades\Schedule;
-
-// Safety net against drift in the denormalised contacts.last_interaction_at column:
-// re-derive it for every contact that had an interaction logged in the last day.
-Schedule::command('contacts:reconcile-last-interaction --since-hours=26')
-    ->dailyAt('03:15')
-    ->withoutOverlapping()
-    ->onOneServer();
+// No scheduled tasks. contacts:reconcile-last-interaction is run on demand: the API keeps
+// contacts.last_interaction_at correct inside the write transaction, so drift can only come
+// from writes that bypass the API, and those are the moment to run the repair.

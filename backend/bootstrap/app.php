@@ -101,6 +101,9 @@ return Application::configure(basePath: dirname(__DIR__))
             return $errorResponse($request, 419, 'csrf_token_mismatch', 'Your session expired. Please refresh and try again.');
         });
 
+        // Framework HTTP exceptions (Laravel turns some of the above into these before the
+        // renderers run, e.g. an expired CSRF token arrives as a plain 419). Same envelope,
+        // stable codes, original headers kept (Allow on a 405, Retry-After on a 429).
         $exceptions->render(function (HttpExceptionInterface $e, Request $request) use ($errorResponse) {
             if (! $request->is('api/*')) {
                 return null;
@@ -110,10 +113,16 @@ return Application::configure(basePath: dirname(__DIR__))
                 // denyAsNotFound() policies arrive here as a plain 404 HttpException.
                 404 => ['not_found', 'Not found.'],
                 403 => ['forbidden', $e->getMessage() ?: 'You do not have permission to do that.'],
-                default => ['http_'.$status, $e->getMessage() ?: 'The request could not be completed.'],
+                405 => ['method_not_allowed', 'This endpoint does not support that HTTP method.'],
+                419 => ['csrf_token_mismatch', 'Your session expired. Please refresh and try again.'],
+                429 => ['too_many_requests', 'Too many requests. Please wait and try again.'],
+                // Never echo an internal message on a server error.
+                default => $status >= 500
+                    ? ['http_'.$status, 'The server could not complete the request.']
+                    : ['http_'.$status, $e->getMessage() ?: 'The request could not be completed.'],
             };
 
-            return $errorResponse($request, $status, $code, $message);
+            return $errorResponse($request, $status, $code, $message)->withHeaders($e->getHeaders());
         });
 
         // Anything else is a bug or an outage: generic message, full detail only in the logs.

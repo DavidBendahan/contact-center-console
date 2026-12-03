@@ -32,24 +32,40 @@ final readonly class KeysetCursor
     {
         $json = base64_decode(strtr($token, '-_', '+/'), true);
         $data = $json === false ? null : json_decode($json, true);
-
-        $valid = is_array($data)
-            && is_string($data['s'] ?? null)
-            && is_string($data['d'] ?? null)
-            && array_key_exists('v', $data)
-            && (is_string($data['v']) || $data['v'] === null)
-            && is_int($data['id'] ?? null);
-
-        if (! $valid) {
-            throw ValidationException::withMessages(['cursor' => 'The cursor is malformed.']);
+        if (! is_array($data) || ! array_key_exists('v', $data)) {
+            self::malformed();
         }
 
-        if ($data['s'] !== $expectedSort || $data['d'] !== $expectedDirection) {
+        $sort = $data['s'] ?? null;
+        $direction = $data['d'] ?? null;
+        $value = $data['v'];
+        $id = $data['id'] ?? null;
+
+        // The value goes into a SQL comparison: it must be NULL or a real datetime in the
+        // exact format MySQL returned it in, and the id must be a real primary key.
+        if (! is_string($sort) || ! is_string($direction) || ! is_int($id) || $id < 1
+            || ! ($value === null || (is_string($value) && self::isDatabaseDatetime($value)))) {
+            self::malformed();
+        }
+
+        if ($sort !== $expectedSort || $direction !== $expectedDirection) {
             throw ValidationException::withMessages([
                 'cursor' => 'The cursor was issued for a different sort order. Restart from the first page.',
             ]);
         }
 
-        return new self($data['s'], $data['d'], $data['v'], $data['id']);
+        return new self($sort, $direction, $value, $id);
+    }
+
+    private static function malformed(): never
+    {
+        throw ValidationException::withMessages(['cursor' => 'The cursor is malformed.']);
+    }
+
+    private static function isDatabaseDatetime(string $value): bool
+    {
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value);
+
+        return $parsed !== false && $parsed->format('Y-m-d H:i:s') === $value;
     }
 }

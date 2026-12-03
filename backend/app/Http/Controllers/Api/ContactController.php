@@ -48,8 +48,11 @@ class ContactController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
+        // Counts are per scope, agent filter and archived flag only. Free-text search is left
+        // out on purpose: every distinct search string would be its own uncacheable
+        // aggregation, multiplying database load while an agent types.
         $filters = $request->filters();
-        unset($filters['status']);
+        unset($filters['status'], $filters['search']);
 
         return response()->json(['data' => $stats->forUser($user, $filters)]);
     }
@@ -75,31 +78,35 @@ class ContactController extends Controller
         return new ContactResource($contact->load('assignedAgent'));
     }
 
+    /** Authorized in UpdateContactRequest (before validation) and again on the locked row. */
     public function update(UpdateContactRequest $request, Contact $contact, ContactUpdater $updater): ContactResource
     {
-        $this->authorize('update', $contact);
+        /** @var User $user */
+        $user = $request->user();
 
-        $fresh = $updater->update($contact, $request->changes(), (int) $request->validated('version'));
-
-        return new ContactResource($fresh);
+        return new ContactResource(
+            $updater->update($contact, $user, 'update', $request->changes(), (int) $request->validated('version'))
+        );
     }
 
     /** Archive. Contacts are never hard-deleted through the API (see README, Assumptions). */
-    public function destroy(Contact $contact): Response
+    public function destroy(Request $request, Contact $contact, ContactUpdater $updater): Response
     {
         $this->authorize('archive', $contact);
+        /** @var User $user */
+        $user = $request->user();
 
-        $contact->delete();
+        $updater->update($contact, $user, 'archive', ['archived_at' => now()], null);
 
         return response()->noContent();
     }
 
-    public function restore(Contact $contact): ContactResource
+    public function restore(Request $request, Contact $contact, ContactUpdater $updater): ContactResource
     {
         $this->authorize('restore', $contact);
+        /** @var User $user */
+        $user = $request->user();
 
-        $contact->restore();
-
-        return new ContactResource($contact->refresh()->load('assignedAgent'));
+        return new ContactResource($updater->update($contact, $user, 'restore', ['archived_at' => null], null));
     }
 }

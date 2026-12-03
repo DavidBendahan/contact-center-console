@@ -45,8 +45,10 @@ final class ContactListQuery
 
     /**
      * Case-insensitive substring match on name, email and company (the columns use a
-     * case-insensitive collation), plus a digits-only match on the normalised phone so
-     * that "054 558" finds "+972-54-558-1234".
+     * case-insensitive collation), plus a digits-only match on the normalised phone when the
+     * term is itself phone-like (only digits and phone punctuation, at least 3 digits), so
+     * "054-558 1234" finds "0545581234". Country codes are not normalised: "054…" does not
+     * match "+972-54…" (README, Known limitations).
      *
      * Known cost: a leading-wildcard LIKE cannot use a B-tree index. Inside an agent's
      * scope that is a few thousand rows and irrelevant; across all 250k contacts for a
@@ -57,7 +59,7 @@ final class ContactListQuery
     private function applySearch(Builder $query, string $search): void
     {
         $like = '%'.addcslashes($search, '%_\\').'%';
-        $digits = Contact::normalizePhone($search);
+        $digits = preg_match('/^[0-9+\-\s().]+$/', $search) === 1 ? Contact::normalizePhone($search) : null;
 
         $query->where(function (Builder $q) use ($like, $digits): void {
             $q->where('name', 'like', $like)

@@ -18,20 +18,26 @@
         </include>
     </source>
     <php>
-        <env name="APP_ENV" value="testing"/>
+        <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
-        <env name="BCRYPT_ROUNDS" value="4"/>
-        <env name="BROADCAST_CONNECTION" value="null"/>
+        <env name="BCRYPT_ROUNDS" value="4" force="true"/>
+        <env name="BROADCAST_CONNECTION" value="null" force="true"/>
         <!-- Tests run against MySQL, not SQLite: the query plans, enum columns, unique
              constraint behaviour and SQL dialect must be the ones production uses.
-             DB_HOST / credentials come from the environment (Docker or CI). -->
-        <env name="DB_CONNECTION" value="mysql"/>
-        <env name="DB_DATABASE" value="contact_center_test"/>
-        <env name="CACHE_STORE" value="array"/>
-        <env name="CACHE_LIMITER_STORE" value="array"/>
-        <env name="MAIL_MAILER" value="array"/>
-        <env name="QUEUE_CONNECTION" value="sync"/>
-        <env name="SESSION_DRIVER" value="array"/>
+             DB_HOST / credentials come from the environment (Docker or CI).
+             force="true" matters: Docker Compose already sets DB_DATABASE for the app, and
+             without force PHPUnit would keep it and RefreshDatabase would wipe the demo
+             database. tests/TestCase.php also refuses to run against a non-test database. -->
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_DATABASE" value="contact_center_test" force="true"/>
+        <!-- Laravel reads $_SERVER before $_ENV, and container variables are in $_SERVER. -->
+        <server name="DB_DATABASE" value="contact_center_test" force="true"/>
+        <server name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="CACHE_LIMITER_STORE" value="array" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

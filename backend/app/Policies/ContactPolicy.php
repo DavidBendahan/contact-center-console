@@ -57,8 +57,16 @@ class ContactPolicy
         return $this->update($user, $contact);
     }
 
+    /**
+     * Team-lead actions. A contact the caller cannot see is still a 404 (no probing for
+     * which ids exist); only on a contact they CAN see is the answer a 403 with a reason.
+     */
     public function assign(User $user, Contact $contact): Response
     {
+        $view = $this->view($user, $contact);
+        if ($view->denied()) {
+            return $view;
+        }
         if (! $user->isTeamLead()) {
             return Response::deny('Only team leads can reassign contacts.');
         }
@@ -70,15 +78,24 @@ class ContactPolicy
 
     public function archive(User $user, Contact $contact): Response
     {
-        return $user->isTeamLead()
-            ? Response::allow()
-            : Response::deny('Only team leads can archive contacts.');
+        $view = $this->view($user, $contact);
+        if ($view->denied()) {
+            return $view;
+        }
+
+        return $user->isTeamLead() ? Response::allow() : Response::deny('Only team leads can archive contacts.');
     }
 
     public function restore(User $user, Contact $contact): Response
     {
-        return $user->isTeamLead()
-            ? Response::allow()
-            : Response::deny('Only team leads can restore contacts.');
+        $view = $this->view($user, $contact);
+        if ($view->denied()) {
+            return $view;
+        }
+        if (! $user->isTeamLead()) {
+            return Response::deny('Only team leads can restore contacts.');
+        }
+
+        return $contact->trashed() ? Response::allow() : Response::deny('This contact is not archived.');
     }
 }

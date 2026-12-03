@@ -47,8 +47,8 @@ class InteractionController extends Controller
      */
     public function store(StoreInteractionRequest $request, Contact $contact, InteractionRecorder $recorder): JsonResponse
     {
-        $this->authorize('addInteraction', $contact);
-
+        // Authorized in StoreInteractionRequest (before validation) and again by the recorder
+        // on the locked contact row.
         /** @var User $user */
         $user = $request->user();
 

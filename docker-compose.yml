@@ -5,8 +5,9 @@
 #   MySQL ......................... localhost:3307  (app / secret)
 #   Redis ......................... localhost:6380
 #
-# Host ports avoid the defaults (3306/6379) so a locally installed MySQL or Redis does
-# not stop the stack from starting.
+# Every port is bound to 127.0.0.1 only: development credentials (app/secret, an
+# unauthenticated Redis) must not be reachable from the rest of the network. Host ports
+# avoid the defaults (3306/6379) so a locally installed MySQL or Redis does not clash.
 
 x-php: &php
   build:
@@ -45,15 +46,10 @@ services:
     command: ["php", "artisan", "queue:work", "redis", "--tries=3", "--backoff=5", "--max-time=3600"]
     restart: unless-stopped
 
-  scheduler:
-    <<: *php
-    command: ["php", "artisan", "schedule:work"]
-    restart: unless-stopped
-
   nginx:
     image: nginx:1.27-alpine
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
     volumes:
       - ./backend:/var/www/html:ro
       - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
@@ -68,7 +64,7 @@ services:
     environment:
       VITE_PROXY_TARGET: http://nginx
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
@@ -83,7 +79,7 @@ services:
       MYSQL_PASSWORD: secret
       MYSQL_ROOT_PASSWORD: root
     ports:
-      - "3307:3306"
+      - "127.0.0.1:3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
@@ -96,7 +92,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

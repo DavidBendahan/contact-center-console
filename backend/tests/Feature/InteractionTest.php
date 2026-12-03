@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Contact;
 use App\Models\Interaction;
 use App\Models\User;
+use App\Services\InteractionRecorder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
@@ -75,6 +77,21 @@ class InteractionTest extends TestCase
         $this->assertSame(1, Interaction::count());
     }
 
+    public function test_a_replay_must_be_the_same_request_from_the_same_author(): void
+    {
+        $key = (string) Str::uuid();
+        $this->postInteraction(['type' => 'phone', 'note' => 'Called', 'timestamp' => '2026-11-30T09:00:00Z'], $key)->assertCreated();
+
+        // Dropping the explicit timestamp is a different request, not a retry.
+        $this->postInteraction(['type' => 'phone', 'note' => 'Called'], $key)->assertStatus(422)->assertJsonPath('code', 'idempotency_key_reused');
+
+        // Another user replaying someone else's key is refused too.
+        $this->actingAsTeamLead();
+        $this->postInteraction(['type' => 'phone', 'note' => 'Called', 'timestamp' => '2026-11-30T09:00:00Z'], $key)->assertStatus(422);
+
+        $this->assertSame(1, Interaction::count());
+    }
+
     public function test_the_key_is_required_and_must_be_a_uuid(): void
     {
         $this->postInteraction(['type' => 'phone', 'note' => 'x'], null)->assertStatus(422)->assertJsonValidationErrors('idempotency_key');
@@ -121,5 +138,16 @@ class InteractionTest extends TestCase
         $second = $this->getJson("/api/contacts/{$this->contact->id}/interactions?per_page=2&cursor=".urlencode($first->json('meta.next_cursor')));
         $this->assertSame(['n0'], collect($second->json('data'))->pluck('note')->all());
         $this->assertNull($second->json('meta.next_cursor'));
+    }
+
+    /** Permission is re-checked on the locked row, not only on the model the controller loaded. */
+    public function test_an_interaction_is_refused_if_the_contact_was_reassigned_after_the_policy_check(): void
+    {
+        $stale = $this->contact->replicate();
+        $stale->id = $this->contact->id; // the copy the controller authorized
+        $this->contact->forceFill(['assigned_agent_id' => User::factory()->create()->id])->save(); // reassigned meanwhile
+
+        $this->expectException(AuthorizationException::class);
+        app(InteractionRecorder::class)->record($stale, $this->agent, ['type' => 'phone', 'note' => 'late'], (string) Str::uuid());
     }
 }

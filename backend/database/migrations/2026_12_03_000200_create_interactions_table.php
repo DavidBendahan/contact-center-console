@@ -21,8 +21,11 @@ return new class extends Migration
             $table->text('note');
             // created_by gets its own index automatically from the foreign key.
             $table->foreignId('created_by')->constrained('users')->restrictOnDelete();
-            // Client-supplied key for retry safety. NULL for seeded/imported rows.
+            // Client-supplied key for retry safety, and a SHA-256 of what was asked for (author,
+            // type, note, timestamp or "server time"). A replay must match the fingerprint;
+            // the same key with any other request is refused. NULL for seeded/imported rows.
             $table->uuid('idempotency_key')->nullable();
+            $table->char('request_fingerprint', 64)->nullable();
             $table->timestamps();
 
             // Contact details timeline: WHERE contact_id = ? ORDER BY occurred_at DESC, id DESC.

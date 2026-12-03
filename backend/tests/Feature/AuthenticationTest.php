@@ -71,4 +71,25 @@ class AuthenticationTest extends TestCase
 
         $this->assertGuest('web');
     }
+
+    public function test_a_malformed_login_body_is_a_validation_error_not_a_server_error(): void
+    {
+        $this->fromSpa()->postJson('/api/auth/login', ['email' => ['a@b.c'], 'password' => ['x']])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['email', 'password']);
+    }
+
+    /** Rotating IPs must not multiply the guesses on one account. */
+    public function test_login_attempts_on_one_email_are_capped_across_ip_addresses(): void
+    {
+        User::factory()->create(['email' => 'noa@example.com']);
+
+        for ($i = 0; $i < 20; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => "10.0.0.{$i}"])
+                ->fromSpa()->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'wrong'])->assertStatus(422);
+        }
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.1'])
+            ->fromSpa()->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'wrong'])->assertStatus(429);
+    }
 }

@@ -77,7 +77,7 @@ class AuthorizationTest extends TestCase
 
         $this->getJson('/api/contacts')->assertOk()->assertJsonCount(4, 'data');
 
-        $this->putJson("/api/contacts/{$contact->id}/assignment", ['agent_id' => $agentA->id])
+        $this->putJson("/api/contacts/{$contact->id}/assignment", ['agent_id' => $agentA->id, 'version' => 1])
             ->assertOk()
             ->assertJsonPath('data.assigned_agent.id', $agentA->id);
 
@@ -95,7 +95,7 @@ class AuthorizationTest extends TestCase
         $otherLead = User::factory()->teamLead()->create();
         $this->actingAsTeamLead();
 
-        $this->putJson("/api/contacts/{$contact->id}/assignment", ['agent_id' => $otherLead->id])
+        $this->putJson("/api/contacts/{$contact->id}/assignment", ['agent_id' => $otherLead->id, 'version' => 1])
             ->assertStatus(422)
             ->assertJsonValidationErrors('agent_id');
     }
@@ -114,5 +114,24 @@ class AuthorizationTest extends TestCase
         $this->patchJson("/api/contacts/{$contact->id}", ['version' => 1, 'name' => 'Edited'])
             ->assertForbidden()
             ->assertJsonPath('message', 'Archived contacts are read-only. Restore the contact first.');
+    }
+
+    /**
+     * An existing-but-not-yours contact must be indistinguishable from a missing one, for
+     * every verb and even with a malformed body (authorization runs before validation).
+     */
+    public function test_ids_cannot_be_probed_through_any_endpoint(): void
+    {
+        $theirs = Contact::factory()->create(['assigned_agent_id' => User::factory()->create()->id]);
+        $missing = $theirs->id + 1000;
+        $this->actingAsAgent();
+
+        foreach ([$theirs->id, $missing] as $id) {
+            $this->patchJson("/api/contacts/{$id}", ['email' => 'not-an-email'])->assertNotFound();
+            $this->putJson("/api/contacts/{$id}/assignment", ['agent_id' => 'x'])->assertNotFound();
+            $this->deleteJson("/api/contacts/{$id}")->assertNotFound();
+            $this->postJson("/api/contacts/{$id}/restore")->assertNotFound();
+            $this->postJson("/api/contacts/{$id}/interactions", ['type' => 'fax'])->assertNotFound();
+        }
     }
 }

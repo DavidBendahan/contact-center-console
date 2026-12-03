@@ -4,48 +4,56 @@ namespace App\Services;
 
 use App\Exceptions\EditConflictException;
 use App\Models\Contact;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 /**
- * Optimistic locking (DECISIONS 4).
+ * Every write to a contact's fields goes through here (edit, reassignment, archive,
+ * restore), so all of them follow one contract:
  *
- * The client sends back the `version` it loaded. The UPDATE only matches if the row still
- * has that version, and bumps it in the same statement, so the check and the write are a
- * single atomic operation in MySQL. There is no read-then-write window for a second agent
- * to slip through, and no lock is held while an agent is looking at the form.
+ *  1. lock the contact row for the length of a very short transaction;
+ *  2. re-authorize against that locked, current row (it may have been reassigned or
+ *     archived since the request was authorized), so a user who has lost access gets a
+ *     404/403 and never sees the record's new state;
+ *  3. compare the version the client loaded (optimistic locking, DECISIONS 4): a stale
+ *     version is a 409 carrying the current record, which the caller is allowed to see;
+ *  4. apply the change and bump the version.
+ *
+ * The row lock is held for milliseconds, only while saving. Nothing is locked while an
+ * agent is looking at a form: that is still optimistic concurrency from the user's
+ * point of view.
  */
 final class ContactUpdater
 {
     /**
-     * @param  array<string, mixed>  $changes  validated, fillable attributes only
+     * @param  'update'|'assign'|'archive'|'restore'  $ability
+     * @param  array<string, mixed>  $changes  validated attributes only
+     * @param  int|null  $expectedVersion  null skips the conflict check: used for archive and
+     *                                     restore, which overwrite no field a person edited
+     *                                     (they still bump the version, so a stale edit form
+     *                                     open elsewhere gets a 409 instead of a silent save)
      */
-    public function update(Contact $contact, array $changes, int $expectedVersion): Contact
+    public function update(Contact $contact, User $actor, string $ability, array $changes, ?int $expectedVersion): Contact
     {
-        if (array_key_exists('phone', $changes)) {
-            $changes['phone_normalized'] = Contact::normalizePhone($changes['phone']);
-        }
+        return DB::transaction(function () use ($contact, $actor, $ability, $changes, $expectedVersion): Contact {
+            $locked = Contact::withTrashed()->whereKey($contact->getKey())->lockForUpdate()->firstOrFail();
 
-        foreach ($changes as $key => $value) {
-            if ($value instanceof \BackedEnum) {
-                $changes[$key] = $value->value;
+            Gate::forUser($actor)->authorize($ability, $locked);
+
+            if ($expectedVersion !== null && $locked->version !== $expectedVersion) {
+                throw new EditConflictException($locked->load('assignedAgent'));
             }
-        }
 
-        $affected = Contact::query()
-            ->whereKey($contact->getKey())
-            ->where('version', $expectedVersion)
-            ->update([
-                ...$changes,
-                'version' => DB::raw('version + 1'),
-                'updated_at' => now(),
-            ]);
+            if (array_key_exists('phone', $changes)) {
+                $changes['phone_normalized'] = Contact::normalizePhone($changes['phone']);
+            }
 
-        $fresh = Contact::withTrashed()->with('assignedAgent')->whereKey($contact->getKey())->firstOrFail();
+            $locked->forceFill($changes);
+            $locked->version = $locked->version + 1;
+            $locked->save();
 
-        if ($affected === 0) {
-            throw new EditConflictException($fresh);
-        }
-
-        return $fresh;
+            return $locked->refresh()->load('assignedAgent');
+        }, attempts: 3);
     }
 }
