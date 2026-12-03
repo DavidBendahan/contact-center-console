@@ -1,4 +1,4 @@
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit'
+import { createSelector, createSlice, type PayloadAction } from '@reduxjs/toolkit'
 import type { RootState } from '../../app/store'
 import type { ContactListParams, ContactSort, ContactStatus, SortDirection } from '../../api/types'
 
@@ -94,9 +94,10 @@ export default contactFiltersSlice.reducer
 
 export const selectContactFilters = (state: RootState) => state.contactFilters
 
-export const selectListParams = (state: RootState): ContactListParams => {
-  const f = state.contactFilters
-  return {
+/** Memoised: the same filters give the same object, so components do not re-render for nothing. */
+export const selectListParams = createSelector(
+  [(state: RootState) => state.contactFilters],
+  (f): ContactListParams => ({
     search: f.search.trim() || undefined,
     status: f.status || undefined,
     agent_id: f.agentId === '' ? undefined : f.agentId,
@@ -105,7 +106,7 @@ export const selectListParams = (state: RootState): ContactListParams => {
     archived: f.archived || undefined,
     cursor: f.cursorStack[f.cursorStack.length - 1],
     per_page: 25,
-  }
-}
+  }),
+)
 
 export const selectPageNumber = (state: RootState) => state.contactFilters.cursorStack.length

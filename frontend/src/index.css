@@ -26,7 +26,7 @@ a { color: var(--primary); }
 .app { min-height: 100vh; }
 .topbar { display: flex; justify-content: space-between; align-items: center; padding: 0.75rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--border); }
 .brand { font-weight: 700; text-decoration: none; color: var(--text); }
-.content { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
+.content { max-width: 1280px; margin: 0 auto; padding: 1.5rem; }
 
 .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
 .stack { display: flex; flex-direction: column; gap: 1rem; }

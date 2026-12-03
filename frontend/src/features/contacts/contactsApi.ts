@@ -1,5 +1,6 @@
 import { baseApi } from '../../api/baseApi'
 import { lostAccess } from '../../api/errors'
+import { currentIdentityEpoch } from '../../app/identityEpoch'
 import type { AppDispatch, RootState } from '../../app/store'
 import type {
   Contact,
@@ -65,12 +66,13 @@ export const contactsApi = baseApi.injectEndpoints({
       // carries the record as it is now, so the cache learns it too ("Discard mine" then
       // shows the same record the page shows).
       async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
+        const epoch = currentIdentityEpoch() // the identity this mutation was started for
         try {
           const { data } = await queryFulfilled
-          dispatch(upsertContactIfNewer(id, data))
+          dispatch(upsertContactIfNewer(id, data, epoch))
         } catch (e) {
           const current = conflictCurrent(e)
-          if (current) dispatch(upsertContactIfNewer(id, current))
+          if (current) dispatch(upsertContactIfNewer(id, current, epoch))
         }
       },
       // Access lost (reassigned, archived): drop the cached record and history, so the page
@@ -94,12 +96,13 @@ export const contactsApi = baseApi.injectEndpoints({
       query: ({ id, agent_id, version }) => ({ url: `/api/contacts/${id}/assignment`, method: 'PUT', body: { agent_id, version } }),
       transformResponse: (response: Envelope<Contact>) => response.data,
       async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
+        const epoch = currentIdentityEpoch() // the identity this mutation was started for
         try {
           const { data } = await queryFulfilled
-          dispatch(upsertContactIfNewer(id, data))
+          dispatch(upsertContactIfNewer(id, data, epoch))
         } catch (e) {
           const current = conflictCurrent(e)
-          if (current) dispatch(upsertContactIfNewer(id, current))
+          if (current) dispatch(upsertContactIfNewer(id, current, epoch))
         }
       },
       invalidatesTags: (_result, error, { id }) =>
@@ -123,14 +126,17 @@ export const {
  * Put a contact into the detail cache unless the cache already holds a newer version.
  * Two mutations (an edit and a reassignment) can answer out of order; without this check
  * the older answer, arriving last, would overwrite the newer record.
+ *
+ * It is a plain cache write (upsertQueryEntries), not a simulated request, so it can never
+ * count as the server re-authorizing a revoked contact. It is skipped when the contact is
+ * revoked, or when the identity epoch moved since the mutation started (`epoch`).
  */
-export function upsertContactIfNewer(id: number, contact: Contact) {
+export function upsertContactIfNewer(id: number, contact: Contact, epoch: number = currentIdentityEpoch()) {
   return (dispatch: AppDispatch, getState: () => RootState) => {
-    // A contact the server has since refused (a 404) stays hidden: a late mutation response
-    // must not put it back in the cache (contactAccessSlice).
-    if (getState().contactAccess.revoked[id] !== undefined) return Promise.resolve()
+    if (epoch !== currentIdentityEpoch()) return
+    if (getState().contactAccess.revoked[id] !== undefined) return
     const cached = contactsApi.endpoints.getContact.select(id)(getState()).data
-    if (cached && cached.version > contact.version) return Promise.resolve()
-    return dispatch(contactsApi.util.upsertQueryData('getContact', id, contact))
+    if (cached && cached.version > contact.version) return
+    dispatch(contactsApi.util.upsertQueryEntries([{ endpointName: 'getContact', arg: id, value: contact }]))
   }
 }

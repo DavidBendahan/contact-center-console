@@ -4,6 +4,7 @@ use App\Exceptions\EditConflictException;
 use App\Exceptions\IdempotencyKeyReusedException;
 use App\Exceptions\SessionUserChangedException;
 use App\Http\Middleware\AssignRequestId;
+use App\Http\Middleware\EnsureExpectedUser;
 use App\Http\Resources\ContactResource;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -13,6 +14,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
@@ -49,6 +51,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // Sanctum SPA auth: requests from the configured frontend origin get session cookies.
         $middleware->statefulApi();
         $middleware->prepend(AssignRequestId::class);
+        // A request for the wrong user is refused before route-model binding looks anything up.
+        $middleware->prependToPriorityList(before: SubstituteBindings::class, prepend: EnsureExpectedUser::class);
         // Behind the nginx/Vite proxy in Docker. Trust only the private network ranges.
         $middleware->trustProxies(at: ['127.0.0.1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']);
     })

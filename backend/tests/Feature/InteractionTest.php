@@ -179,7 +179,7 @@ class InteractionTest extends TestCase
         $this->assertSame(1, Interaction::count());
     }
 
-    public function test_a_write_for_a_user_who_is_no_longer_signed_in_is_refused(): void
+    public function test_a_request_for_a_user_who_is_no_longer_signed_in_is_refused(): void
     {
         // Another tab of the same browser signed in as someone else: the session cookie now
         // belongs to $other, but this tab still acts for $this->agent and says so.
@@ -194,8 +194,12 @@ class InteractionTest extends TestCase
         ])->assertStatus(409)->assertJsonPath('code', 'session_user_changed');
         $this->assertSame(0, Interaction::query()->count());
 
-        // Reads are not refused (they change nothing), and a matching header passes.
-        $this->getJson("/api/contacts/{$this->contact->id}", ['X-Expected-User' => (string) $this->agent->id])->assertOk();
+        // Reads are refused too (they would show the other person's data in this tab), before
+        // route-model binding: a missing contact gives the same 409, not a 404.
+        $this->getJson("/api/contacts/{$this->contact->id}", ['X-Expected-User' => (string) $this->agent->id])
+            ->assertStatus(409)->assertJsonPath('code', 'session_user_changed');
+        $this->getJson('/api/contacts/999999', ['X-Expected-User' => (string) $this->agent->id])->assertStatus(409);
+        $this->getJson("/api/contacts/{$this->contact->id}", ['X-Expected-User' => (string) $other->id])->assertOk();
         $this->postJson("/api/contacts/{$this->contact->id}/interactions", $body, [
             'Idempotency-Key' => (string) Str::uuid(),
             'X-Expected-User' => (string) $other->id,

@@ -352,11 +352,18 @@ success), shared between concurrent requests, and aborted after 10 s; a 419 refr
 retries once; a 401 ends the session; an unreachable `/auth/me` on first load is shown as
 "could not check your session" with Retry, not as signed out. A failed focus or reconnect
 revalidation keeps the current session; a failed check started by an identity change
-(another tab, or a refused write below) does not, and offers Retry. Every write carries
-`X-Expected-User` (the user the tab acts for); if the shared session cookie now belongs to
-someone else, the server refuses the write with 409 `session_user_changed`, so a write or
-its 419 retry can never be saved under another user's name, and the tab re-checks who is
-signed in.
+(another tab, or a refused request below) does not, and offers Retry.
+
+One rule ties the client together: **a request belongs to the identity it started for, and
+its answer never leaves that identity's lifetime.** Each request captures, once, the user
+the tab acts for and an identity epoch (`app/identityEpoch.ts`, moved at every sign-in,
+sign-out, expiry and identity check). Every request except "who am I" and sign-in sends
+that user as `X-Expected-User`, including a 419 retry; if the shared session cookie now
+belongs to someone else, the server refuses it with 409 `session_user_changed` (before
+route-model binding, so nothing about the contact leaks) and the tab re-checks who is
+signed in. An answer that arrives after the epoch moved is dropped before it reaches the
+cache or can end a session, and mutation follow-ups check the epoch they started in. The
+header is a safeguard against mixing identities by accident, not an access control.
 
 ---
 
@@ -383,16 +390,19 @@ and small slices for client state.
   login as someone else, or an `/auth/me` revalidation answering with another user. The
   `/auth/me` query stays subscribed, so it revalidates on window focus and reconnect, and
   a tab that logs in or out tells the others over a `BroadcastChannel`, because all tabs
-  share one session cookie. While such a check runs, an `/auth/me` answer to a request sent
-  BEFORE the check began is ignored (RTK Query joins a running request even when asked to
-  force a refetch, so the listener waits for it and sends a new one). `resetApiState` also
-  aborts requests in flight. A logout the server did not confirm is reported, not faked.
+  share one session cookie. An identity check moves the epoch, so an `/auth/me` answer to
+  a request sent before it is dropped (RTK Query joins a running request even when asked
+  to force a refetch, so the listener waits for it and sends a new one); a second check
+  arriving during the first simply moves the epoch again. `resetApiState` also aborts
+  requests in flight. A logout the server did not confirm is reported, not faked.
 - **Access revocation**: a 404 for a contact (from a read or any write) marks it as no
   longer visible to this user (`contactAccessSlice`). The page then hides the record, its
   history and the draft form at once, without waiting for a refetch (which could fail for
-  unrelated reasons), and shows it again only after a successful load SENT AFTER the 404
-  (requests are ordered by RTK Query's request sequence number; a slower, older load or a
-  late mutation response cannot bring it back). The contacts list skips revoked rows too,
+  unrelated reasons). It comes back only through a load started after the 404 ARRIVED (RTK
+  Query numbers every request it starts; the boundary is the newest number at that
+  moment): the contact itself, or a list that returns it again (reassigned back). A load
+  already running when the 404 arrived, or a mutation's cache write (a plain cache entry,
+  not a simulated request), cannot bring it back. The contacts list skips revoked rows,
   including cached pages. A 403 is
   "visible, but you may not do that", so it only triggers a refetch. Timeline reads are
   scoped to the user's visible contacts inside the same query on the server.

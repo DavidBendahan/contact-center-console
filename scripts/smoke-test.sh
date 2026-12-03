@@ -53,15 +53,15 @@ OWN="$(first_id)"
 [ -n "$OWN" ] || { echo "The agent has no contacts (is the demo data seeded?)"; exit 1; }
 
 KEY="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)"
-NOTE='{"type":"phone","note":"Smoke test call"}'
+NOTE="{\"type\":\"phone\",\"note\":\"Smoke test call $KEY\"}"   # unique, so copies can be counted
 expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" "$NOTE" "Idempotency-Key: $KEY")" 201 "interaction created"
 FIRST="$(data_id)"
 expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" "$NOTE" "Idempotency-Key: $KEY")" 200 "same key replayed"
 grep -qi '^idempotent-replayed: true' "$WORK/headers" && pass "Idempotent-Replayed header" || fail "Idempotent-Replayed header missing"
 [ -n "$FIRST" ] && [ "$(data_id)" = "$FIRST" ] && pass "replay returns the original interaction (id $FIRST)" || fail "replay returned a different interaction"
-call "$AGENT" GET "/api/contacts/$OWN/interactions?per_page=100" >/dev/null
-COPIES="$(grep -o '"note":"Smoke test call"' "$WORK/body" | wc -l)"
-[ "$COPIES" -ge 1 ] && [ "$(grep -o "\"id\":$FIRST," "$WORK/body" | wc -l)" = 1 ] && pass "the timeline holds that interaction once" || fail "timeline check failed"
+expect "$(call "$AGENT" GET "/api/contacts/$OWN/interactions?per_page=100")" 200 "timeline loads"
+COPIES="$(grep -o "Smoke test call $KEY" "$WORK/body" | wc -l)"
+[ "$COPIES" = 1 ] && pass "exactly one interaction with that note in the timeline" || fail "expected 1 interaction with the note, found $COPIES"
 expect "$(call "$AGENT" POST "/api/contacts/$OWN/interactions" '{"type":"phone","note":"different"}' "Idempotency-Key: $KEY")" 422 "same key, different request refused"
 
 expect "$(call "$AGENT" GET "/api/contacts/$FOREIGN")" 404 "agent cannot read a contact that is not theirs"

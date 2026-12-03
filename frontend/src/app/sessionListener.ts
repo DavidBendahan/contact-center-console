@@ -6,6 +6,7 @@ import { contactAccessCleared } from '../features/contacts/contactAccessSlice'
 import { filtersRefreshed, filtersReset } from '../features/contacts/contactFiltersSlice'
 import { draftsCleared } from '../features/interactions/interactionDraftsSlice'
 import { interactionsApi } from '../features/interactions/interactionsApi'
+import { advanceIdentityEpoch } from './identityEpoch'
 import type { RootState } from './store'
 
 /**
@@ -36,6 +37,7 @@ sessionListener.startListening({
     return before !== null && before !== identity(current)
   },
   effect: (_action, api) => {
+    advanceIdentityEpoch()
     api.dispatch(baseApi.util.resetApiState())
     api.dispatch(filtersReset())
     api.dispatch(draftsCleared())
@@ -47,8 +49,8 @@ sessionListener.startListening({
  * Something says the session may belong to someone else now (another tab logged in or out,
  * or the server refused a write for the user this tab acts for). Ask /auth/me with a NEW
  * request. RTK Query joins a request that is already running, even with forceRefetch, and
- * that request was sent before the change, so wait for it first; authSlice ignores its
- * answer while checking.
+ * that request was sent before the change, so wait for it first; baseApi discards its
+ * answer because the identity epoch has moved.
  */
 export const identityCheckListener = createListenerMiddleware()
 
@@ -58,6 +60,19 @@ identityCheckListener.startListening({
     const running = api.dispatch(authApi.util.getRunningQueryThunk('me', undefined))
     if (running) await running
     await api.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
+  },
+})
+
+/**
+ * Every identity boundary moves the epoch, synchronously, before any response that is
+ * still in flight can be processed (app/identityEpoch.ts).
+ */
+export const epochListener = createListenerMiddleware()
+
+epochListener.startListening({
+  matcher: isAnyOf(identityCheckStarted, sessionExpired, authApi.endpoints.login.matchFulfilled, authApi.endpoints.logout.matchFulfilled),
+  effect: () => {
+    advanceIdentityEpoch()
   },
 })
 

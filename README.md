@@ -99,7 +99,7 @@ All seed accounts use the password **`password`** (local development only).
 | Agent | `agent2@example.com` … `agent5@example.com` | Yossi, Dana, Omer, Shira |
 
 The seeder creates 600 contacts and about 6,000 interactions spread over the last year.
-About 8% of contacts are unassigned (visible to the team lead only) and about 10% have
+About 8% of contacts are unassigned (visible to the team lead only) and about 7% have
 never been contacted, so the "most recent interaction" sort and its empty case are both
 visible. The random generator is seeded, so names, owners and counts are the same on every
 machine; dates are generated relative to the moment you seed, so they shift with the day.
@@ -175,13 +175,13 @@ docker compose exec app php artisan test
 docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
 docker compose exec app ./vendor/bin/pint --test                         # code style
 
-# Frontend: 30 tests
+# Frontend: 34 tests
 docker compose exec frontend npm test            # Vitest (component tests with MSW)
 docker compose exec frontend npm run typecheck   # tsc
 docker compose exec frontend npm run lint        # oxlint
 docker compose exec frontend npm run build       # production build
 
-# The running stack, over real HTTP (sessions, CSRF, nginx, Redis): 18 checks, bash + curl only
+# The running stack, over real HTTP (sessions, CSRF, nginx, Redis): 19 checks, bash + curl only
 ./scripts/smoke-test.sh
 ```
 
@@ -221,7 +221,8 @@ What the tests cover, in short:
   - Idempotent interaction creation: replay, different payload, another user's key, missing
     key, a replay after the agent lost the contact (refused), database-level uniqueness;
     back-dated interactions; a write sent for a user who is no longer the session's user
-    (another tab signed in as someone else) refused with 409.
+    (another tab signed in as someone else) refused with 409, reads included, before
+    route-model binding.
   - **Real concurrency**: OS processes with their own MySQL connections, released
     together: logging on one contact (InnoDB's own deadlock counter stays at 0, correct
     `last_interaction_at`), sending one key at once (one row, same id everywhere), and
@@ -249,7 +250,11 @@ What the tests cover, in short:
     followed by a failed refetch, an older load or a late mutation response not bringing
     the record back; a revoked contact hidden from cached list pages.
   - Cross-tab identity: an `/auth/me` answer sent before an identity check cannot end it;
-    every write carries the acting user, and a "session changed" refusal starts a check;
+    a second identity change during the first check, and a 401 from a request sent before
+    it, cannot unlock or end the new identity; every request carries the acting user, kept
+    across a 419 retry, and an answer that outlived its identity is dropped; a "session
+    changed" refusal starts a check; a revocation not undone by a load already running when
+    the 404 arrived, and undone by a later list that returns the contact;
     a reassignment confirmed against the version shown when the dialog opened; a success
     status with an unreadable body treated as "may have been saved".
   - Refresh really refetching page one; timeline pages rebuilt when a page boundary moves;
@@ -269,9 +274,9 @@ shows Laravel's own error page, and errors nginx produces itself (502/504) are p
 ```
 
 An edit conflict (409 `edit_conflict`) also carries `current` (the record as it is now).
-Every response has `X-Request-Id`. Writes may send `X-Expected-User: <user id>` (the SPA
-always does); if the session now belongs to someone else, the write is refused with 409
-`session_user_changed` and nothing is saved.
+Every response has `X-Request-Id`. Requests may send `X-Expected-User: <user id>` (the SPA
+does on every request except `/auth/me` and login); if the session now belongs to someone
+else, the request is refused with 409 `session_user_changed` and nothing is read or saved.
 
 | Method | Path | Who | Notes |
 |---|---|---|---|

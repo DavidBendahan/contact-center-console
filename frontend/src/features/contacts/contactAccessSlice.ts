@@ -1,4 +1,5 @@
 import { createSlice, isAnyOf } from '@reduxjs/toolkit'
+import { baseApi } from '../../api/baseApi'
 import type { RootState } from '../../app/store'
 import { interactionsApi } from '../interactions/interactionsApi'
 import { contactsApi } from './contactsApi'
@@ -18,34 +19,56 @@ import { contactsApi } from './contactsApi'
  */
 interface ContactAccessState {
   /**
-   * Contact id -> sequence number (RTK Query's per-store request counter) of the request
-   * whose 404 revoked it. Only a GET of that contact SENT AFTER that request can restore
-   * it: an older GET still in flight describes the time before the revocation.
+   * Contact id -> the newest request sequence number (RTK Query's per-store counter) that
+   * had been STARTED when the server's 404 arrived. A request started at or before that
+   * point may have been authorized before the change, so only a network load started
+   * later can bring the contact back.
    */
   revoked: Record<number, number>
+  /** The highest request sequence number started so far. */
+  latestSeq: number
 }
 
 const notFound = (action: { payload?: unknown }) =>
   typeof action.payload === 'object' && action.payload !== null && 'status' in action.payload && action.payload.status === 404
 
-const revoke = (state: ContactAccessState, id: number, seq: number | undefined) => {
-  state.revoked[id] = Math.max(state.revoked[id] ?? 0, seq ?? 0)
+/** Any RTK Query request starting (queries and mutations both carry a sequence number). */
+const isRequestStart = (action: unknown): action is { type: string; meta: { seq: number } } =>
+  typeof action === 'object' &&
+  action !== null &&
+  'type' in action &&
+  typeof action.type === 'string' &&
+  action.type.startsWith(`${baseApi.reducerPath}/execute`) &&
+  action.type.endsWith('/pending') &&
+  typeof (action as { meta?: { seq?: unknown } }).meta?.seq === 'number'
+
+const revoke = (state: ContactAccessState, id: number) => {
+  state.revoked[id] = state.latestSeq
+}
+
+/** A load started after the revocation, answered by the server: a fresh authorization. */
+const restoreIfNewer = (state: ContactAccessState, id: number, seq: number) => {
+  const since = state.revoked[id]
+  if (since !== undefined && seq > since) delete state.revoked[id]
 }
 
 const slice = createSlice({
   name: 'contactAccess',
-  initialState: { revoked: {} } as ContactAccessState,
+  initialState: { revoked: {}, latestSeq: 0 } as ContactAccessState,
   reducers: {
-    contactAccessCleared() {
-      return { revoked: {} }
+    contactAccessCleared(state) {
+      state.revoked = {}
     },
   },
   extraReducers: (builder) => {
     builder
       .addMatcher(contactsApi.endpoints.getContact.matchFulfilled, (state, action) => {
-        const id = action.meta.arg.originalArgs
-        const since = state.revoked[id]
-        if (since !== undefined && action.meta.seq > since) delete state.revoked[id]
+        restoreIfNewer(state, action.meta.arg.originalArgs, action.meta.seq)
+      })
+      // A list answered after the revocation that contains the contact again (it was
+      // reassigned back) restores it too; otherwise it could never be opened again.
+      .addMatcher(contactsApi.endpoints.listContacts.matchFulfilled, (state, action) => {
+        for (const contact of action.payload.data) restoreIfNewer(state, contact.id, action.meta.seq)
       })
       .addMatcher(
         isAnyOf(
@@ -54,21 +77,25 @@ const slice = createSlice({
           contactsApi.endpoints.restoreContact.matchRejected,
         ),
         (state, action) => {
-          if (notFound(action)) revoke(state, action.meta.arg.originalArgs, action.meta.seq)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs)
         },
       )
       .addMatcher(
         isAnyOf(contactsApi.endpoints.updateContact.matchRejected, contactsApi.endpoints.assignContact.matchRejected),
         (state, action) => {
-          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.id, action.meta.seq)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.id)
         },
       )
       .addMatcher(
         isAnyOf(interactionsApi.endpoints.createInteraction.matchRejected, interactionsApi.endpoints.listInteractions.matchRejected),
         (state, action) => {
-          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.contactId, action.meta.seq)
+          if (notFound(action)) revoke(state, action.meta.arg.originalArgs.contactId)
         },
       )
+      // Last, so a 404 handled above uses the counter as it was when that answer arrived.
+      .addMatcher(isRequestStart, (state, action) => {
+        state.latestSeq = Math.max(state.latestSeq, action.meta.seq)
+      })
   },
 })
 

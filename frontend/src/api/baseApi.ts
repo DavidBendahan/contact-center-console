@@ -1,5 +1,6 @@
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from '@reduxjs/toolkit/query/react'
 import { identityCheckStarted, sessionExpired } from '../features/auth/sessionEvents'
+import { currentIdentityEpoch } from '../app/identityEpoch'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -16,15 +17,10 @@ const rawBaseQuery = fetchBaseQuery({
   // Sanctum SPA authentication: the session lives in an HttpOnly cookie, so no token is
   // ever readable by JavaScript. The XSRF-TOKEN cookie is mirrored into a header.
   credentials: 'include',
-  prepareHeaders: (headers, { getState, type }) => {
+  prepareHeaders: (headers) => {
     headers.set('Accept', 'application/json')
     const xsrf = readCookie('XSRF-TOKEN')
     if (xsrf) headers.set('X-XSRF-TOKEN', xsrf)
-    // Every tab shares one session cookie. Writes say which user this tab acts for, so a
-    // write sent after another tab signed in as someone else is refused (409) instead of
-    // being saved under the other person's name (EnsureExpectedUser on the server).
-    const userId = (getState() as { auth?: { user: { id: number } | null } }).auth?.user?.id
-    if (type === 'mutation' && userId !== undefined) headers.set('X-Expected-User', String(userId))
     return headers
   },
 })
@@ -55,23 +51,53 @@ export function ensureCsrfCookie(timeoutMs: number = CSRF_TIMEOUT_MS): Promise<v
  *  - a 401 on anything except the session probe tells the app the session is gone;
  *  - a 409 "session_user_changed" makes the app ask the server who is signed in now.
  */
+/** The session probe and sign-in ask "who am I"; they cannot say who they act for. */
+const IDENTITY_FREE = ['/api/auth/me', '/api/auth/login']
+
+/** What a request that outlived its identity returns instead of its answer. */
+export const IDENTITY_CHANGED_ERROR: FetchBaseQueryError = {
+  status: 'CUSTOM_ERROR',
+  error: 'identity_changed',
+  data: { code: 'identity_changed', message: 'The signed-in user changed while this was loading. Nothing from it was kept.' },
+}
+
 const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
   args,
   api,
   extraOptions,
 ) => {
-  let result = await rawBaseQuery(args, api, extraOptions)
+  // A request belongs to the identity and epoch it started in (app/identityEpoch.ts). Both
+  // are captured ONCE here, so a 419 retry still acts for the original user, and every
+  // request (reads too) tells the server who that is: if the shared session cookie now
+  // belongs to someone else, the server answers 409 session_user_changed instead of
+  // serving or changing another person's data (EnsureExpectedUser).
+  const epoch = currentIdentityEpoch()
+  const fetchArgs: FetchArgs = typeof args === 'string' ? { url: args } : args
+  const userId = (api.getState() as { auth?: { user: { id: number } | null } }).auth?.user?.id
+  const headers = new Headers(fetchArgs.headers as HeadersInit | undefined)
+  if (userId !== undefined && !IDENTITY_FREE.some((path) => fetchArgs.url.startsWith(path))) {
+    headers.set('X-Expected-User', String(userId))
+  }
+  const stamped: FetchArgs = { ...fetchArgs, headers }
 
-  if (result.error?.status === 419) {
+  let result = await rawBaseQuery(stamped, api, extraOptions)
+
+  if (result.error?.status === 419 && currentIdentityEpoch() === epoch) {
     try {
       await ensureCsrfCookie()
-      result = await rawBaseQuery(args, api, extraOptions)
+      result = await rawBaseQuery(stamped, api, extraOptions)
     } catch {
       // Keep the original 419: the UI shows "session expired, refresh" for it.
     }
   }
 
-  const url = typeof args === 'string' ? args : args.url
+  // The identity moved while this request was out: its answer (data, a 401, anything) says
+  // nothing about the current user, so it must not reach the cache or end a session.
+  if (currentIdentityEpoch() !== epoch) {
+    return { error: IDENTITY_CHANGED_ERROR }
+  }
+
+  const url = fetchArgs.url
   const errorCode = (result.error?.data as { code?: string } | undefined)?.code
   if (result.error?.status === 409 && errorCode === 'session_user_changed') {
     api.dispatch(identityCheckStarted())

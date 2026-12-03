@@ -47,16 +47,33 @@ class DatabaseSeeder extends Seeder
         $statuses = ['new', 'active', 'active', 'pending', 'resolved'];
         $now = now();
 
+        // Invented, plausible small-business names (not real companies), so the demo reads naturally.
+        $companies = [
+            'Blue Cedar Insurance', 'Harbor Street Dental', 'Northgate Logistics', 'Olive Tree Catering',
+            'Summit Peak Fitness', 'Brightline Solar', 'Copperfield Accounting', 'Redwood Home Care',
+            'Lakeside Veterinary', 'Silverleaf Realty', 'Granite Works Construction', 'Maple Court Pharmacy',
+            'Seaview Travel', 'Iron Bridge Security', 'Golden Fields Bakery', 'Clearwater Plumbing',
+            'Westwind Auto Repair', 'Starling Education', 'Pinecrest Legal', 'Riverbend Clinic',
+            'Bluebird Florist', 'Crescent Moon Studio', 'Highland Outdoor Gear', 'Amber Light Electric',
+            'Fairway Print Shop', 'Orchard Lane Grocers', 'Tidewater Marine', 'Cobalt Cloud Hosting',
+            'Willow Creek Nursery', 'Kestrel Courier',
+        ];
         $contacts = [];
+        $usedEmails = [];
         for ($i = 0; $i < 600; $i++) {
             $created = $now->copy()->subDays($faker->numberBetween(0, 400))->subMinutes($faker->numberBetween(0, 1440));
             $phone = $faker->numerify('+972-5#-###-####');
+            [$first, $last] = [$faker->firstName(), $faker->lastName()];
+            // The address matches the person, so the demo list reads like real data.
+            $local = strtolower(preg_replace('/[^A-Za-z]+/', '', $first).'.'.preg_replace('/[^A-Za-z]+/', '', $last));
+            $email = $local.(isset($usedEmails[$local]) ? $usedEmails[$local] + 1 : '').'@example.com';
+            $usedEmails[$local] = ($usedEmails[$local] ?? 0) + 1;
             $contacts[] = [
-                'name' => $faker->firstName().' '.$faker->lastName(),
-                'email' => $faker->unique()->safeEmail(),
+                'name' => $first.' '.$last,
+                'email' => $email,
                 'phone' => $phone,
                 'phone_normalized' => preg_replace('/\D+/', '', $phone),
-                'company' => $faker->optional(0.85)->company(),
+                'company' => $faker->optional(0.85)->randomElement($companies),
                 // ~8% unassigned: only team leads see those (README, Assumptions)
                 'assigned_agent_id' => $faker->boolean(92) ? $faker->randomElement($agentIds) : null,
                 'status' => $faker->randomElement($statuses),

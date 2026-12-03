@@ -9,6 +9,7 @@ import { ContactFilters } from './ContactFilters'
 import { filtersRefreshed, nextPage, previousPage, selectListParams, selectPageNumber } from './contactFiltersSlice'
 import { contactsApi, useContactStatsQuery, useListContactsQuery } from './contactsApi'
 import { selectRevokedIds } from './contactAccessSlice'
+import { selectIsTeamLead } from '../auth/authSlice'
 
 export function ContactsListPage() {
   const dispatch = useAppDispatch()
@@ -25,6 +26,8 @@ export function ContactsListPage() {
   // from the old result can be opened by mistake.
   const stale = currentData === undefined && data !== undefined
   const revoked = useAppSelector(selectRevokedIds)
+  // An agent's list holds only their own contacts, so an "Agent" column would repeat their name.
+  const isTeamLead = useAppSelector(selectIsTeamLead)
   // A contact the server has refused since this page was cached is not shown again from
   // the cache; it comes back only if a fresh load returns it (contactAccessSlice).
   const contacts = ((currentData ?? data)?.data ?? []).filter((c) => revoked[c.id] === undefined)
@@ -71,7 +74,7 @@ export function ContactsListPage() {
                   <th>Email</th>
                   <th>Phone</th>
                   <th>Status</th>
-                  <th>Agent</th>
+                  {isTeamLead && <th>Agent</th>}
                   <th>Last interaction</th>
                   <th>Created</th>
                 </tr>
@@ -90,14 +93,14 @@ export function ContactsListPage() {
                     <td>
                       <StatusBadge status={c.status} />
                     </td>
-                    <td>{c.assigned_agent?.name ?? <span className="muted">Unassigned</span>}</td>
+                    {isTeamLead && <td>{c.assigned_agent?.name ?? <span className="muted">Unassigned</span>}</td>}
                     <td title={c.last_interaction_at ?? undefined}>{formatRelative(c.last_interaction_at)}</td>
                     <td>{formatDate(c.created_at)}</td>
                   </tr>
                 ))}
                 {contacts.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="empty">
+                    <td colSpan={isTeamLead ? 8 : 7} className="empty">
                       No contacts match these filters.
                     </td>
                   </tr>

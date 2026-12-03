@@ -4,7 +4,7 @@ import authReducer from '../features/auth/authSlice'
 import contactAccessReducer from '../features/contacts/contactAccessSlice'
 import contactFiltersReducer from '../features/contacts/contactFiltersSlice'
 import interactionDraftsReducer from '../features/interactions/interactionDraftsSlice'
-import { broadcastListener, identityCheckListener, orderingListener, sessionListener } from './sessionListener'
+import { broadcastListener, epochListener, identityCheckListener, orderingListener, sessionListener } from './sessionListener'
 
 const rootReducer = combineReducers({
   [baseApi.reducerPath]: baseApi.reducer, // server state (cached API responses)
@@ -21,7 +21,13 @@ export function makeStore(preloadedState?: Partial<RootState>) {
   return configureStore({
     reducer: rootReducer,
     preloadedState,
-    middleware: (getDefault) => getDefault().prepend(sessionListener.middleware, broadcastListener.middleware, identityCheckListener.middleware, orderingListener.middleware).concat(baseApi.middleware),
+    // Listener effects run after the reducer, innermost middleware first. The epoch listener
+    // is innermost, so an identity boundary moves the epoch before any other effect (such
+    // as the identity check's fresh /auth/me) starts a request.
+    middleware: (getDefault) =>
+      getDefault()
+        .prepend(sessionListener.middleware, broadcastListener.middleware, identityCheckListener.middleware, orderingListener.middleware, epochListener.middleware)
+        .concat(baseApi.middleware),
   })
 }
 

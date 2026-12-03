@@ -5,7 +5,7 @@
 | Tool | Used for |
 |---|---|
 | **Claude (Anthropic), as a coding agent** | Most of the implementation (Laravel and React), the tests, Docker and CI files, the first drafts of these documents, and running the verification: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
-| **ChatGPT (OpenAI)** | Independent review: three rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5) |
+| **ChatGPT (OpenAI)** | Independent review: five rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5) |
 | Framework documentation | Checking behaviour the AI was unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
 
 ## 2. How they were used
@@ -66,7 +66,11 @@ another user after a different sign-in in another tab (now refused by the server
 list still showed it; a 201 with an unreadable body unlocked the interaction draft; a
 reassignment used the version current at confirm time, not the one shown. The timeline
 benchmark now measures the controller's exact statement, and all benchmark numbers come
-from one new run.
+from one new run. Round 5 replaced those point fixes with one rule (DECISIONS 7): every request
+is stamped once with the user it acts for and an identity epoch; the server refuses reads
+and writes for a user who no longer owns the session, and the client drops any answer that
+outlives its identity. Revocation now uses the newest request number at the moment the 404
+arrives, and a later list can restore a contact that was reassigned back.
 
 ## 5. Independent review (ChatGPT)
 
@@ -76,6 +80,7 @@ from one new run.
 | 2 | 7.8/10 | Advance to interview; remaining gaps in replay authorization, test-data safety, frontend state |
 | 3 | 8.4/10 | Advance to interview; "make these final targeted corrections and stop" |
 | 4 | 8.3/10 | Advance to interview, not "approve as is": cross-tab and stale-response races in the frontend, and section 3 above still to be written |
+| 5 | 8.4/10 | Advance; asked to fix the invariant, not each interleaving: "a request belongs to one identity and one lifecycle" |
 
 Almost every finding was accepted and fixed with a test. Suggestions rejected or changed,
 and why:

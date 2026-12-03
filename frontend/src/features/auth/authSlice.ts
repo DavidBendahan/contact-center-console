@@ -20,19 +20,17 @@ import { identityCheckStarted, sessionExpired } from './sessionEvents'
 interface AuthState {
   user: User | null
   status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable' | 'checking'
-  /**
-   * While 'checking': the sequence number (RTK Query's per-store request counter) of the
-   * first /auth/me sent after the check began. An answer to an older request describes
-   * the session before the change, so it must not end the check. null = none sent yet.
-   */
-  checkFromSeq: number | null
 }
 
-const initialState: AuthState = { user: null, status: 'unknown', checkFromSeq: null }
+const initialState: AuthState = { user: null, status: 'unknown' }
 
-/** An /auth/me answer that predates the identity check in progress. */
-const staleDuringCheck = (state: AuthState, seq: number) =>
-  state.status === 'checking' && (state.checkFromSeq === null || seq < state.checkFromSeq)
+/**
+ * An /auth/me request that outlived an identity boundary: baseApi replaced its answer with
+ * this error (app/identityEpoch.ts). It says nothing about who is signed in now; the
+ * identity check sends a fresh request.
+ */
+const outlivedItsIdentity = (payload: unknown) =>
+  typeof payload === 'object' && payload !== null && 'error' in payload && payload.error === 'identity_changed'
 
 const authSlice = createSlice({
   name: 'auth',
@@ -43,28 +41,21 @@ const authSlice = createSlice({
       .addCase(sessionExpired, (state) => {
         state.user = null
         state.status = 'anonymous'
-        state.checkFromSeq = null
       })
       .addCase(identityCheckStarted, (state) => {
-        if (state.status === 'authenticated') {
-          state.status = 'checking'
-          state.checkFromSeq = null
-        }
+        if (state.status === 'authenticated') state.status = 'checking'
       })
-      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload, meta }) => {
-        if (staleDuringCheck(state, meta.seq)) return
+      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload }) => {
         state.user = payload
         state.status = 'authenticated'
-        state.checkFromSeq = null
       })
-      .addMatcher(authApi.endpoints.me.matchPending, (state, { meta }) => {
+      .addMatcher(authApi.endpoints.me.matchPending, (state) => {
         if (state.status === 'unavailable') state.status = 'unknown'
-        if (state.status === 'checking' && state.checkFromSeq === null) state.checkFromSeq = meta.seq
       })
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
-        // A cancelled, aborted or condition-skipped request is not an answer from the server.
-        if (action.meta.condition || action.meta.aborted) return
-        if (staleDuringCheck(state, action.meta.seq ?? 0)) return
+        // A cancelled, aborted or condition-skipped request is not an answer from the server,
+        // and neither is one that outlived an identity boundary.
+        if (action.meta.condition || action.meta.aborted || outlivedItsIdentity(action.payload)) return
         if (action.payload?.status === 401) {
           state.user = null
           state.status = 'anonymous'
