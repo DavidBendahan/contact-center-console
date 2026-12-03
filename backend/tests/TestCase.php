@@ -2,26 +2,27 @@
 
 namespace Tests;
 
+use App\Cache\CircuitBreakingFailoverStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Tests\Concerns\GuardsTestDatabase;
 
 abstract class TestCase extends BaseTestCase
 {
+    use GuardsTestDatabase;
     use RefreshDatabase;
 
-    /**
-     * RefreshDatabase drops every table. Refuse to run unless the connection points at a
-     * database whose name ends in "_test", so a misconfigured environment can never wipe
-     * real or demo data.
-     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+        CircuitBreakingFailoverStore::reset(); // breaker state is per process; tests must not share it
+    }
+
+    /** RefreshDatabase drops every table: refuse unless the live connection is a test database. */
     protected function beforeRefreshingDatabase(): void
     {
-        $database = (string) config('database.connections.'.config('database.default').'.database');
-
-        if (! str_ends_with($database, '_test')) {
-            throw new \RuntimeException("Refusing to run tests against database \"{$database}\": its name must end in _test.");
-        }
+        $this->assertSafeTestDatabase();
     }
 
     protected function actingAsAgent(?User $agent = null): User

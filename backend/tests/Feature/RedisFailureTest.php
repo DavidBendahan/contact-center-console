@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Cache\CircuitBreakingFailoverStore;
 use App\Models\Contact;
 use App\Models\User;
 use App\Providers\AppServiceProvider;
 use App\Services\AgentDirectory;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -46,11 +48,31 @@ class RedisFailureTest extends TestCase
     }
 
     /**
-     * With Redis unreachable, the limiter fails over to MySQL and login throttling is still
-     * enforced. (Counts kept in Redis before the outage are not carried over: throttling
-     * restarts from zero in MySQL at the moment of failover. Documented in DECISIONS 6.)
+     * Login throttling does not involve Redis at all: it has its own authoritative store
+     * (MySQL), so a Redis outage, or Redis flapping, cannot reset or split its counters.
      */
-    public function test_login_is_still_throttled_when_redis_is_unreachable(): void
+    public function test_login_throttling_is_unaffected_by_redis(): void
+    {
+        config([
+            'database.redis.cache.host' => '127.0.0.1',
+            'database.redis.cache.port' => 1,
+            'cache.stores.redis.connection' => 'cache',
+            'cache.limiter' => 'redis_or_database',
+        ]);
+        $this->assertSame('database', config('cache.login_limiter'));
+        User::factory()->create(['email' => 'noa@example.com']);
+        $spa = ['Origin' => 'http://localhost:5173', 'Referer' => 'http://localhost:5173/'];
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'wrong'], $spa)->assertStatus(422);
+        }
+        $this->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'password'], $spa)->assertStatus(429);
+
+        $this->assertGreaterThan(0, DB::table('cache')->count(), 'login counters must live in MySQL');
+    }
+
+    /** The API limiter (Redis with MySQL failover) keeps throttling when Redis is unreachable. */
+    public function test_api_throttling_stays_enforced_when_redis_is_unreachable(): void
     {
         config([
             'database.redis.cache.host' => '127.0.0.1',
@@ -61,15 +83,10 @@ class RedisFailureTest extends TestCase
         $this->app->forgetInstance(RateLimiter::class);
         \Illuminate\Support\Facades\RateLimiter::clearResolvedInstances();
         AppServiceProvider::defineRateLimiters();
-        User::factory()->create(['email' => 'noa@example.com']);
-        $spa = ['Origin' => 'http://localhost:5173', 'Referer' => 'http://localhost:5173/'];
+        $this->actingAsAgent();
 
-        for ($i = 0; $i < 5; $i++) {
-            $this->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'wrong'], $spa)->assertStatus(422);
-        }
-        $this->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'password'], $spa)->assertStatus(429);
-
-        $this->assertGreaterThan(0, DB::table('cache')->count(), 'counters were not written to MySQL');
+        $this->getJson('/api/contacts')->assertOk()->assertHeader('X-RateLimit-Limit', '240');
+        $this->assertGreaterThan(0, DB::table('cache')->count(), 'API counters fell back to MySQL');
     }
 
     /** With Redis healthy, cached reads really live in Redis, and invalidation really removes them. */
@@ -103,14 +120,52 @@ class RedisFailureTest extends TestCase
             'database.redis.cache.host' => '127.0.0.1',
             'database.redis.cache.port' => $port, // listens, never replies
             'cache.default' => 'redis_or_compute',
+            'cache.limiter' => 'redis_or_database', // the API limiter too: the whole request path
         ]);
+        $this->app->forgetInstance(RateLimiter::class);
+        \Illuminate\Support\Facades\RateLimiter::clearResolvedInstances();
+        AppServiceProvider::defineRateLimiters();
         $this->actingAsTeamLead();
+        CircuitBreakingFailoverStore::reset(); // a fresh request: Redis not yet known to be down
 
         $started = microtime(true);
         $this->getJson('/api/agents')->assertOk();
         $elapsed = microtime(true) - $started;
 
         fclose($server);
-        $this->assertLessThan(3.0, $elapsed, "a silent Redis made the request take {$elapsed}s");
+        fwrite(STDERR, sprintf("[hung redis] authenticated request with limiter + cache: %.2fs\n", $elapsed));
+        // One Redis timeout (0.5 s), then the breaker sends every later call in the request
+        // straight to the fallback. Without the breaker this measured about 3.5 s.
+        $this->assertLessThan(1.5, $elapsed, "a silent Redis made the request take {$elapsed}s");
+    }
+
+    /** The breaker skips Redis after a failure, then tries it again and closes once it answers. */
+    public function test_the_failover_breaker_reopens_to_redis_once_it_recovers(): void
+    {
+        $healthy = ['host' => config('database.redis.cache.host'), 'port' => config('database.redis.cache.port')];
+        config([
+            'database.redis.cache.host' => '127.0.0.1',
+            'database.redis.cache.port' => 1, // refused
+            'cache.stores.redis.connection' => 'cache',
+        ]);
+        $cache = Cache::store('redis_or_compute');
+        Cache::store('redis')->getStore(); // resolve with the dead address
+
+        $cache->put('breaker-probe', 'array-copy', 60); // Redis fails, breaker opens, lands in array
+        $this->assertSame('array-copy', $cache->get('breaker-probe'));
+
+        // Redis is back, but within the open window the breaker does not try it.
+        config(['database.redis.cache.host' => $healthy['host'], 'database.redis.cache.port' => $healthy['port']]);
+        app()->forgetInstance('redis'); // RedisManager keeps the config it was built with
+        Cache::forgetDriver('redis');
+        $cache->put('breaker-probe', 'still-array', 60);
+        $this->assertNull(Cache::store('redis')->get('breaker-probe'), 'an open breaker must not call Redis');
+
+        // After the window, the next call tries Redis again and it answers.
+        Date::setTestNow(now()->addSeconds((int) CircuitBreakingFailoverStore::OPEN_SECONDS + 1));
+        $cache->put('breaker-probe', 'redis-copy', 60);
+        $this->assertSame('redis-copy', Cache::store('redis')->get('breaker-probe'));
+        Cache::store('redis')->forget('breaker-probe');
+        Date::setTestNow();
     }
 }

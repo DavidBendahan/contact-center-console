@@ -155,4 +155,27 @@ class InteractionTest extends TestCase
         $this->expectException(AuthorizationException::class);
         app(InteractionRecorder::class)->record($stale, $this->agent, ['type' => 'phone', 'note' => 'late'], (string) Str::uuid());
     }
+
+    /** A replay is authorized exactly like a first attempt: losing the contact means no replay either. */
+    public function test_a_replay_is_refused_once_the_agent_has_lost_the_contact(): void
+    {
+        $key = (string) Str::uuid();
+        $body = ['type' => 'phone', 'note' => 'Called'];
+        app(InteractionRecorder::class)->record($this->contact, $this->agent, $body, $key);
+
+        $stale = $this->contact->replicate();
+        $stale->id = $this->contact->id;
+        $this->contact->forceFill(['assigned_agent_id' => User::factory()->create()->id])->save();
+
+        try {
+            app(InteractionRecorder::class)->record($stale, $this->agent, $body, $key);
+            $this->fail('The replay must be refused, not answered with the stored interaction.');
+        } catch (AuthorizationException) {
+            // expected
+        }
+
+        // And over HTTP the agent's retry is the same 404 as any request for a foreign contact.
+        $this->postInteraction($body, $key)->assertNotFound()->assertJsonMissingPath('data');
+        $this->assertSame(1, Interaction::count());
+    }
 }

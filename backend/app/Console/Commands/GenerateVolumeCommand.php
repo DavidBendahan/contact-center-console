@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\DB;
  * reproduced (EXPLAIN ANALYZE against 250k contacts / millions of interactions).
  * Not part of the normal seed: it takes minutes and a few GB.
  */
-#[Signature('demo:generate-volume {--contacts=250000} {--interactions=2000000} {--batch=5000}')]
+#[Signature('demo:generate-volume {--contacts=250000} {--interactions=2000000} {--batch=5000} {--seed=20261203 : Random seed, so the same options always produce the same data}')]
 #[Description('Insert large synthetic volumes of contacts and interactions for performance testing')]
 class GenerateVolumeCommand extends Command
 {
@@ -43,6 +43,7 @@ class GenerateVolumeCommand extends Command
         $statuses = ['new', 'active', 'pending', 'resolved'];
         $types = ['phone', 'email', 'sms', 'chat'];
         $now = time();
+        mt_srand((int) $this->option('seed')); // reproducible volumes for the measurements in benchmarks/
 
         $before = (int) DB::table('contacts')->max('id');
         $bar = $this->output->createProgressBar($contacts + $interactions);
@@ -51,8 +52,8 @@ class GenerateVolumeCommand extends Command
             $rows = [];
             for ($i = 0; $i < min($batch, $contacts - $done); $i++) {
                 $n = $done + $i;
-                $created = date('Y-m-d H:i:s', $now - random_int(0, 3 * 365 * 86400));
-                $phone = '05'.random_int(10000000, 99999999);
+                $created = date('Y-m-d H:i:s', $now - mt_rand(0, 3 * 365 * 86400));
+                $phone = '05'.mt_rand(10000000, 99999999);
                 $rows[] = [
                     'name' => "Load Contact {$n}", 'email' => "load{$n}@example.test",
                     'phone' => $phone, 'phone_normalized' => $phone, 'company' => 'Company '.($n % 5000),
@@ -64,15 +65,16 @@ class GenerateVolumeCommand extends Command
             $bar->advance(count($rows));
         }
 
-        // The ids actually inserted (not assumed contiguous from max+1: auto-increment gaps exist).
-        $startId = (int) DB::table('contacts')->where('id', '>', $before)->min('id');
-        $endId = (int) DB::table('contacts')->max('id');
+        // The ids actually inserted, as a list: auto-increment ids can have gaps, so picking
+        // random integers between the first and last id could reference a missing contact.
+        $newIds = DB::table('contacts')->where('id', '>', $before)->orderBy('id')->pluck('id')->all();
+        $last = count($newIds) - 1;
         for ($done = 0; $done < $interactions; $done += $batch) {
             $rows = [];
             for ($i = 0; $i < min($batch, $interactions - $done); $i++) {
-                $at = date('Y-m-d H:i:s', $now - random_int(0, 365 * 86400));
+                $at = date('Y-m-d H:i:s', $now - mt_rand(0, 365 * 86400));
                 $rows[] = [
-                    'contact_id' => random_int($startId, $endId), 'type' => $types[$i % 4], 'occurred_at' => $at,
+                    'contact_id' => $newIds[mt_rand(0, $last)], 'type' => $types[$i % 4], 'occurred_at' => $at,
                     'note' => 'Synthetic interaction', 'created_by' => $agentIds[$i % count($agentIds)],
                     'created_at' => $at, 'updated_at' => $at,
                 ];

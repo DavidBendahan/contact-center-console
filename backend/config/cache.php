@@ -18,10 +18,16 @@ return [
     'default' => env('CACHE_STORE', 'database'),
 
     /*
-    | Rate-limiter store. Kept separate from the default store so that losing Redis
-    | degrades rate limiting to MySQL (still enforced) instead of disabling login throttling.
+    | API rate-limiter store (every authenticated request). Redis, failing over to MySQL,
+    | so losing Redis slows throttling down instead of switching it off.
     */
     'limiter' => env('CACHE_LIMITER_STORE'),
+
+    /*
+    | Login throttling uses its own, single store (MySQL by default) so its counters stay
+    | authoritative even while Redis is flapping. See App\Http\Middleware\ThrottleLogin.
+    */
+    'login_limiter' => env('CACHE_LOGIN_LIMITER_STORE', 'database'),
 
     /*
     |--------------------------------------------------------------------------

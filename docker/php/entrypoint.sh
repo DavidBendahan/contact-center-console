@@ -3,19 +3,20 @@
 # Every step is idempotent: restarting a container never re-seeds or rotates the key.
 #
 # Only the `app` container (RUN_MIGRATIONS=true) bootstraps. The worker shares the same
-# bind-mounted code, so it waits for app to finish instead of racing it to run
-# `composer install` or write .env into the same directory at the same time.
+# bind-mounted code, so Compose starts it only once app is healthy (depends_on:
+# service_healthy) instead of racing it to run `composer install` or write .env.
+#
+# Readiness is a marker in the container's own /tmp, not on the shared bind mount, plus a
+# check that php-fpm accepts connections (docker-compose.yml healthcheck). A marker left on
+# the host by an earlier run can therefore never make a fresh start look ready.
 set -e
 cd /var/www/html
 
 if [ "${RUN_MIGRATIONS:-false}" != "true" ]; then
-  echo "[entrypoint] waiting for the app container to finish bootstrapping…"
-  until [ -f storage/.bootstrapped ]; do sleep 2; done
   exec "$@"
 fi
 
-# A fresh database (docker compose down -v) must not inherit the previous "ready" marker.
-rm -f storage/.bootstrapped
+rm -f /tmp/app-ready storage/.bootstrapped
 
 # php-fpm runs as www-data; the code is bind-mounted from the host. Dev-only convenience.
 chmod -R a+rwX storage bootstrap/cache 2>/dev/null || true
@@ -24,9 +25,12 @@ if [ ! -f .env ]; then
   cp .env.example .env
 fi
 
-if [ ! -f vendor/autoload.php ]; then
+# Install when vendor/ is missing, or when composer.lock changed since the last install
+# (a pulled branch with new dependencies must not run against a stale vendor/).
+if [ ! -f vendor/autoload.php ] || [ composer.lock -nt vendor/composer/installed.json ]; then
   echo "[entrypoint] installing composer dependencies…"
   composer install --no-interaction --prefer-dist --no-progress
+  touch vendor/composer/installed.json
 fi
 
 if ! grep -q '^APP_KEY=base64:' .env; then
@@ -52,5 +56,5 @@ if [ "$(php artisan tinker --execute 'echo \App\Models\User::query()->count();' 
   php artisan db:seed --force
 fi
 
-touch storage/.bootstrapped
+touch /tmp/app-ready
 exec "$@"

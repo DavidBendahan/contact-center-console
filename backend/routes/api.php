@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ContactAssignmentController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\InteractionController;
+use App\Http\Middleware\ThrottleLogin;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -16,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('auth')->group(function (): void {
-    Route::post('login', [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('login', [AuthController::class, 'login'])->middleware(ThrottleLogin::class);
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('me', [AuthController::class, 'me']);
         Route::post('logout', [AuthController::class, 'logout']);

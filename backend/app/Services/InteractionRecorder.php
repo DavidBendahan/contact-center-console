@@ -24,68 +24,76 @@ final class InteractionRecorder
     public function record(Contact $contact, User $author, array $data, string $idempotencyKey): array
     {
         $fingerprint = $this->fingerprint($author, $data);
-
-        // Fast path for the common retry: the first attempt already committed.
-        $existing = $this->findByKey($contact, $idempotencyKey);
-        if ($existing !== null) {
-            $this->assertSameRequest($existing, $fingerprint);
-
-            return [$existing, false];
-        }
-
         $occurredAt = isset($data['timestamp'])
             ? CarbonImmutable::parse($data['timestamp'])->utc()
             : CarbonImmutable::now('UTC');
 
         try {
-            $interaction = DB::transaction(function () use ($contact, $author, $data, $occurredAt, $idempotencyKey, $fingerprint): Interaction {
-                // Lock the contact row FIRST. Without this, the interaction INSERT takes a
-                // shared lock on the contact (foreign-key check) and the UPDATE below then
-                // needs an exclusive one: two concurrent inserts for the same contact each
-                // hold the shared lock and wait for the other, a classic deadlock. Measured
-                // before this fix: 8 parallel writers on one contact, 859 deadlocks in 1,200
-                // inserts. With the lock taken up front, writers to the same contact queue
-                // for milliseconds instead; writers to different contacts never interact.
-                $locked = Contact::withTrashed()->whereKey($contact->id)->lockForUpdate()->firstOrFail();
-
-                // Re-check permission on the locked, current row: the contact may have been
-                // reassigned or archived between the controller's policy check and now.
-                Gate::forUser($author)->authorize('addInteraction', $locked);
-
-                $interaction = Interaction::create([
-                    'contact_id' => $contact->id,
-                    'type' => $data['type'],
-                    'note' => $data['note'],
-                    'occurred_at' => $occurredAt,
-                    'created_by' => $author->id,
-                    'idempotency_key' => $idempotencyKey,
-                    'request_fingerprint' => $fingerprint,
-                ]);
-
-                // Advance, never rewind. A back-dated interaction (logged after a newer one)
-                // must not move the contact's "most recent interaction" backwards. Deliberately
-                // does not bump `version`: logging a call is not an edit of the contact's
-                // fields and must not cause edit conflicts.
-                DB::table('contacts')
-                    ->where('id', $contact->id)
-                    ->where(fn ($q) => $q->whereNull('last_interaction_at')->orWhere('last_interaction_at', '<', $occurredAt))
-                    ->update(['last_interaction_at' => $occurredAt]);
-
-                return $interaction;
-            }, attempts: 3); // retries a transient deadlock/lock-wait error instead of failing the request
+            return $this->recordLocked($contact, $author, $data, $occurredAt, $idempotencyKey, $fingerprint);
         } catch (UniqueConstraintViolationException) {
-            // Two copies of the same request raced past the fast path. The unique index on
-            // (contact_id, idempotency_key) let exactly one of them commit; return that one.
-            $winner = $this->findByKey($contact, $idempotencyKey);
-            if ($winner === null) {
-                throw new \LogicException('Unique violation without a matching interaction.');
-            }
-            $this->assertSameRequest($winner, $fingerprint);
-
-            return [$winner, false];
+            // Only reachable if something inserted this key without taking the contact lock
+            // (every path through this class takes it first, so copies of one request queue
+            // on the lock and the second one finds the first's row). Run once more: the
+            // replay is then found, and authorized, under the lock like any other.
+            return $this->recordLocked($contact, $author, $data, $occurredAt, $idempotencyKey, $fingerprint);
         }
+    }
 
-        return [$interaction->load('author'), true];
+    /**
+     * Everything happens inside one transaction, in this order: lock the contact, authorize
+     * against the locked row, look up the key, then insert. A replay therefore gets exactly
+     * the same permission check as a first attempt: an agent who has lost the contact gets
+     * a 404 for a retry too, not the stored interaction.
+     *
+     * @param  array{type: string, note: string, timestamp?: string|null}  $data
+     * @return array{0: Interaction, 1: bool}
+     */
+    private function recordLocked(Contact $contact, User $author, array $data, CarbonImmutable $occurredAt, string $idempotencyKey, string $fingerprint): array
+    {
+        return DB::transaction(function () use ($contact, $author, $data, $occurredAt, $idempotencyKey, $fingerprint): array {
+            // Lock the contact row FIRST. Without this, the interaction INSERT takes a shared
+            // lock on the contact (foreign-key check) and the UPDATE below then needs an
+            // exclusive one: two concurrent inserts for the same contact each hold the shared
+            // lock and wait for the other, a classic deadlock. Measured before this fix: 8
+            // parallel writers on one contact, 859 deadlock errors in 1,200 inserts. With the
+            // lock taken up front, writers to the same contact queue for milliseconds instead;
+            // writers to different contacts never interact.
+            $locked = Contact::withTrashed()->whereKey($contact->id)->lockForUpdate()->firstOrFail();
+
+            // Re-check permission on the locked, current row: the contact may have been
+            // reassigned or archived since the request's policy check. Applies to replays too.
+            Gate::forUser($author)->authorize('addInteraction', $locked);
+
+            // A retry of a request that already committed: return the original. Under the
+            // contact lock, so no other writer for this contact can be between check and insert.
+            $existing = $this->findByKey($contact, $idempotencyKey);
+            if ($existing !== null) {
+                $this->assertSameRequest($existing, $fingerprint);
+
+                return [$existing, false];
+            }
+
+            $interaction = Interaction::create([
+                'contact_id' => $contact->id,
+                'type' => $data['type'],
+                'note' => $data['note'],
+                'occurred_at' => $occurredAt,
+                'created_by' => $author->id,
+                'idempotency_key' => $idempotencyKey,
+                'request_fingerprint' => $fingerprint,
+            ]);
+
+            // Advance, never rewind. A back-dated interaction (logged after a newer one) must
+            // not move the contact's "most recent interaction" backwards. Deliberately does not
+            // bump `version`: logging a call is not an edit of the contact's fields and must
+            // not cause edit conflicts.
+            DB::table('contacts')
+                ->where('id', $contact->id)
+                ->where(fn ($q) => $q->whereNull('last_interaction_at')->orWhere('last_interaction_at', '<', $occurredAt))
+                ->update(['last_interaction_at' => $occurredAt]);
+
+            return [$interaction->load('author'), true];
+        }, attempts: 3); // retries a transient deadlock/lock-wait error instead of failing the request
     }
 
     private function findByKey(Contact $contact, string $key): ?Interaction

@@ -2,14 +2,18 @@
 
 namespace App\Providers;
 
+use App\Cache\CircuitBreakingFailoverStore;
 use App\Models\Contact;
 use App\Models\User;
 use App\Policies\ContactPolicy;
 use App\Policies\UserPolicy;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\Events\CacheFailedOver;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
@@ -20,7 +24,18 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        // The failover stores (config/cache.php) skip a store that just failed instead of
+        // waiting for its timeout on every call. See CircuitBreakingFailoverStore.
+        $this->app->booting(function (): void {
+            Cache::extend('failover', function ($app, array $config) {
+                $manager = $this->app->make(CacheManager::class);
+
+                return $manager->repository(
+                    new CircuitBreakingFailoverStore($manager, $this->app->make(Dispatcher::class), $config['stores']),
+                    ['events' => false, ...$config],
+                );
+            });
+        });
     }
 
     public function boot(): void
@@ -40,20 +55,28 @@ class AppServiceProvider extends ServiceProvider
         });
     }
 
+    /**
+     * Login limits (applied by ThrottleLogin, on the login store):
+     * - 5 a minute per email+IP: a person mistyping their password;
+     * - 20 a minute per email from any address: rotating IPs cannot multiply guesses on one account;
+     * - 50 a minute per IP across all emails: one address cannot spray many accounts.
+     *
+     * @return list<Limit>
+     */
+    public static function loginLimits(Request $request): array
+    {
+        $email = $request->input('email');
+        $email = is_string($email) ? strtolower(trim($email)) : '';
+
+        return [
+            Limit::perMinute(5)->by('ip:'.$email.'|'.$request->ip()),
+            Limit::perMinute(20)->by('email:'.$email),
+            Limit::perMinute(50)->by('ip-any:'.$request->ip()),
+        ];
+    }
+
     public static function defineRateLimiters(): void
     {
-        // Login: 5 attempts a minute per email+IP pair, plus 20 a minute per email from
-        // anywhere, so rotating source addresses cannot multiply the guesses on one account.
-        RateLimiter::for('login', function (Request $request): array {
-            $email = $request->input('email');
-            $email = is_string($email) ? strtolower(trim($email)) : '';
-
-            return [
-                Limit::perMinute(5)->by('ip:'.$email.'|'.$request->ip()),
-                Limit::perMinute(20)->by('email:'.$email),
-            ];
-        });
-
         // API: generous for a human agent, but stops a runaway script or a retry loop.
         RateLimiter::for('api', fn (Request $request) => Limit::perMinute(240)->by(
             (string) ($request->user()?->getAuthIdentifier() ?? $request->ip())

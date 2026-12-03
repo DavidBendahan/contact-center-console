@@ -92,4 +92,15 @@ class AuthenticationTest extends TestCase
         $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.1'])
             ->fromSpa()->postJson('/api/auth/login', ['email' => 'noa@example.com', 'password' => 'wrong'])->assertStatus(429);
     }
+
+    public function test_one_address_cannot_spray_many_accounts(): void
+    {
+        for ($i = 0; $i < 50; $i++) {
+            $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])
+                ->fromSpa()->postJson('/api/auth/login', ['email' => "user{$i}@example.com", 'password' => 'wrong'])->assertStatus(422);
+        }
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])
+            ->fromSpa()->postJson('/api/auth/login', ['email' => 'someone-new@example.com', 'password' => 'wrong'])->assertStatus(429);
+    }
 }
