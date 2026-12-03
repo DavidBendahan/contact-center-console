@@ -1,13 +1,13 @@
 # DECISIONS
 
-Eight engineering decisions, each with the problem, the options I weighed, what I chose,
-why, and what it costs. File references point at the code that implements each one.
+Eight engineering decisions: the problem, the options weighed, the choice, why, and what
+it costs. Each names the code that implements it and the test that holds it in place.
 
 1. [Pagination: keyset, not offset](#1-pagination-keyset-not-offset)
 2. [Sorting by most recent interaction: a denormalised column](#2-sorting-by-most-recent-interaction-a-denormalised-column)
-3. [Interaction creation: idempotency keys enforced by a unique index](#3-interaction-creation-idempotency-keys-enforced-by-a-unique-index)
-4. [Concurrent editing: optimistic locking with a version column](#4-concurrent-editing-optimistic-locking-with-a-version-column)
-5. [Authorization: policies plus a query scope](#5-authorization-policies-plus-a-query-scope)
+3. [Interaction creation: idempotency keys enforced by the database](#3-interaction-creation-idempotency-keys-enforced-by-the-database)
+4. [Concurrent editing: optimistic locking, saved under a short row lock](#4-concurrent-editing-optimistic-locking-saved-under-a-short-row-lock)
+5. [Authorization: policies, a query scope, and re-checks on the locked row](#5-authorization-policies-a-query-scope-and-re-checks-on-the-locked-row)
 6. [Redis: what it is used for, and what happens without it](#6-redis-what-it-is-used-for-and-what-happens-without-it)
 7. [Authentication: Sanctum SPA cookies, not tokens](#7-authentication-sanctum-spa-cookies-not-tokens)
 8. [Frontend state: RTK Query for server state, slices for UI state](#8-frontend-state-rtk-query-for-server-state-slices-for-ui-state)
@@ -20,238 +20,267 @@ why, and what it costs. File references point at the code that implements each o
 expected to reach 250,000 rows.
 
 **Options.**
-1. `LIMIT`/`OFFSET` (Laravel's `paginate()`). Numbered pages, simple, and every page after
-   the first makes MySQL read and throw away all the rows before it. It also runs a
-   `COUNT(*)` on every request.
+1. `LIMIT`/`OFFSET` (Laravel's `paginate()`): numbered pages, simple, and every page after
+   the first makes MySQL read and discard all earlier rows. It also adds a `COUNT(*)`.
 2. Keyset ("seek") pagination: continue after the sort value and id of the last row seen.
-3. Laravel's built-in `cursorPaginate()`. Keyset under the hood, but it does not handle
-   a nullable sort column, and "most recent interaction" is nullable (a contact may
-   never have been contacted).
+3. Laravel's `cursorPaginate()`: keyset underneath, but it does not handle a nullable sort
+   column, and "most recent interaction" is nullable (never-contacted contacts).
 
-**Choice.** Keyset pagination with an opaque cursor, implemented in
-`app/Support/KeysetPaginator.php` and `KeysetCursor.php`. The list fetches `per_page + 1`
-rows to know whether a next page exists, so there is no `COUNT(*)` on the list request.
+**Choice.** Keyset pagination with an opaque cursor (`app/Support/KeysetPaginator.php`,
+`KeysetCursor.php`). The list fetches `per_page + 1` rows to know whether a next page
+exists, so there is no `COUNT(*)` on the list request.
 
 **Why.**
-- Page 400 costs the same as page 1. Every list index ends in `id` (see the contacts
-  migration), so the `(sort column, id)` order is read straight off the index with no
-  filesort.
-- **NULL handling is explicit.** MySQL orders `NULL` as the smallest value. The seek
-  predicates follow that exact rule in both directions, so never-contacted contacts are
-  neither skipped nor repeated when a page boundary falls on them. A test walks every
-  page for every sort and direction (including ties and the NULL block) and asserts each
-  row appears exactly once, in order.
-- The cursor is base64url JSON that also records the sort it was issued for. Reusing it
-  under a different sort would silently skip or repeat rows, so the API rejects that with
-  a 422 instead. The client never builds a cursor, so the sort implementation can change
-  without touching the frontend.
+- For the list query shapes this application issues, each page is an index range scan
+  that starts at the cursor, so its cost does not grow with depth. Measured at depth
+  200,000: 0.19 ms keyset vs 295–400 ms `OFFSET` (ARCHITECTURE 4). It depends on the
+  `(…, sort column, id)` indexes; a query MySQL cannot serve from those (an archived-only
+  list, for example) falls back to a sort, which is acceptable because that set is small.
+- NULL handling is explicit. MySQL orders `NULL` as the smallest value; the seek
+  predicates follow exactly that rule in both directions.
+- The cursor records the sort it was issued for and is validated on the way in (the value
+  must be a real `Y-m-d H:i:s` datetime, the id a positive integer). Reusing it under a
+  different sort is a 422, not silently skipped or repeated rows.
 
-**Trade-offs.** No "jump to page 17", and no total page count, so the UI is Previous /
-Next with a page number (the frontend keeps a stack of cursors it came through). Total
-counts are still available per status, from the cached stats endpoint. Changing a filter
-or the sort returns to page one, because old cursors no longer apply.
+**Trade-offs.**
+- **Pages follow the live order; they are not a snapshot.** If a contact on page two gets
+  a new interaction while page one is on screen, it moves above the cursor and is not
+  shown on page two. No row is ever shown twice. The UI has a Refresh button that restarts
+  from the top, and logging an interaction returns the list to page one. A test pins this
+  behaviour (`test_pages_follow_the_live_order_without_ever_repeating_a_row`). Snapshot
+  pagination would need a point-in-time read view held across requests; not worth it for
+  a working queue.
+- Previous/Next instead of numbered pages; no total page count (per-status totals come
+  from the cached stats endpoint).
+
+**Tests.** `test_keyset_pagination_visits_every_row_exactly_once` walks every page for
+both sorts and both directions over ties and the NULL block; `KeysetCursorTest` covers
+malformed and mismatched cursors.
 
 ---
 
 ## 2. Sorting by most recent interaction: a denormalised column
 
-**Problem.** "Sort by most recent interaction" needs a value that lives in the
-interactions table, which is forty times larger than contacts (10M vs 250k rows).
+**Problem.** "Sort by most recent interaction" needs a value that lives in a table forty
+times larger than contacts.
 
 **Options.**
-1. `JOIN` + `GROUP BY` + `MAX(occurred_at)` at query time. Always correct; reads a large
-   part of 10 million rows to return 25.
-2. A correlated subquery per row. Same problem, harder to see in a plan.
+1. `JOIN` + `GROUP BY` + `MAX(occurred_at)` at query time. Always correct; reads all
+   2,005,995 interaction rows to return 26 (measured: 1.5 s to 12 s depending on plan).
+2. A correlated subquery per row: the same work, harder to see.
 3. A denormalised, indexed `contacts.last_interaction_at`, maintained on write.
-4. A separate summary table. Same idea as 3 with an extra join.
+4. A separate summary table: option 3 plus a join.
 
-**Choice.** Option 3. `InteractionRecorder` updates the column **in the same transaction**
-as the interaction insert, with a conditional update that only ever moves it forward:
+**Choice.** Option 3, maintained **inside the interaction-insert transaction** by
+`InteractionRecorder`:
 
-```sql
-UPDATE contacts SET last_interaction_at = :occurred_at
- WHERE id = :id AND (last_interaction_at IS NULL OR last_interaction_at < :occurred_at)
+```
+BEGIN
+  SELECT … FROM contacts WHERE id = ? FOR UPDATE      -- lock the contact first
+  (re-authorize against that row)
+  INSERT INTO interactions …
+  UPDATE contacts SET last_interaction_at = :t
+   WHERE id = ? AND (last_interaction_at IS NULL OR last_interaction_at < :t)
+COMMIT
 ```
 
 **Why.**
-- The most expensive query in the application becomes an index range scan over
-  `contacts` alone; the list never touches `interactions`. ARCHITECTURE 3 shows the
-  measured difference at 250k contacts / 2M interactions (0.20 ms vs 1.5 s or more).
-- Same transaction, not a queue, because an agent who logs a call and then sees the list
-  in the old order will (rightly) report a bug.
-- The conditional form makes it correct for **back-dated** interactions (they cannot move
-  the value backwards) and for **concurrent** inserts (two transactions cannot race the
-  column to the older value), without reading the row first.
-- It deliberately does **not** bump the contact's `version` (DECISION 4): logging a call is
-  not an edit of the contact, and must never cause an edit conflict for someone with the
-  form open.
+- The list never touches `interactions`: 0.20 ms for the first page at 250k contacts.
+- Same transaction, not a queue: an agent who logs a call and then sees the old order
+  would rightly report a bug.
+- "Only move forward" makes back-dated interactions correct without reading the row.
+- **Lock order matters.** Without the `FOR UPDATE` first, the `INSERT`'s foreign-key
+  check takes a shared lock on the contact and the `UPDATE` then needs an exclusive one,
+  so two concurrent inserts for one contact deadlock. Measured before the fix: 8 parallel
+  writers, **859 deadlocks in 1,200 inserts**; after: **0 in 1,200**. Taking the exclusive
+  lock first makes writers to the same contact queue for milliseconds; writers to different
+  contacts never interact. The transaction also retries transient lock errors (3 attempts).
+- It does not bump the contact's `version` (DECISION 4): logging a call is not an edit.
 
-**Trade-offs.** It is duplicated state, so it can drift if anything writes interactions
-outside the API (a bulk import, a manual fix). For that there is
-`contacts:reconcile-last-interaction`, which recomputes the column in small id-range
-batches as queued jobs (DECISION 6), scheduled nightly for recently active contacts and
-runnable on demand for a full backfill. Interactions are append-only in this application,
-which is what keeps the write path this simple; if deletion were ever allowed, delete
-would need its own recompute path.
+**Trade-offs.** Duplicated state can drift if something writes interactions outside the
+API (a bulk import, a manual fix). `php artisan contacts:reconcile-last-interaction`
+recomputes it for explicit id batches (500 by default) on the queue, or inline with
+`--sync`. It is run on demand, not scheduled: the API path is already transactional, so a
+schedule would only re-check correct data. Interactions are append-only; if deletion were
+ever allowed, delete would need its own recompute. Each interaction now also updates three
+`contacts` index entries that contain `last_interaction_at`, a cost that is negligible at
+30 requests per second.
 
----
-
-## 3. Interaction creation: idempotency keys enforced by a unique index
-
-**Problem.** An accidental HTTP retry (double click, a proxy or client retrying after a
-timeout) must not create a duplicate interaction.
-
-**Options.**
-1. Do nothing. Agents see the same call twice and stop trusting the timeline.
-2. Server-side dedup on content (same contact, type and note within N seconds). Guesses at
-   intent, and wrongly blocks a genuine second "No answer" call.
-3. Disable the button while saving. Necessary, and does nothing about network retries.
-4. A client-generated `Idempotency-Key`, stored on the row, unique per contact.
-
-**Choice.** Option 4, plus option 3 as a UX nicety.
-- The client sends `Idempotency-Key: <uuid v4>` (the same header convention Stripe and the
-  IETF draft use). It is required; a missing or malformed key is a normal 422.
-- `interactions` has `UNIQUE (contact_id, idempotency_key)`.
-- First request: **201**. A replay of the same key: **200** with the original interaction
-  and `Idempotent-Replayed: true`. From the caller's point of view the thing it asked for
-  is true, so a retry is a success, not an error.
-- The same key with a **different** body is a client bug, not a retry: **422**
-  `idempotency_key_reused`, and nothing is written.
-- The frontend creates one key per *draft*: reused on every retry of that draft,
-  replaced when the agent edits it, cleared after success (`AddInteractionForm.tsx`).
-
-**Why.** Only the client knows whether it is retrying or deliberately logging a second
-identical call; the key carries that knowledge. The guarantee lives in the database, not
-in application code: if two copies of a request race past the "already exists?" check,
-the unique index lets exactly one commit, and the loser catches
-`UniqueConstraintViolationException` and returns the winner. No lock, no Redis.
-
-**Trade-offs.** Clients must generate and hold a key per submission (real frontend work,
-and tested). The key is stored forever on the row (a 36-character UUID plus an index entry); at
-10M rows that is acceptable, and an expiry policy could null old keys later. Keys are
-scoped per contact, which is enough for retry safety and keeps the unique index narrow.
+**Tests.** `ConcurrencyTest` runs six OS processes, each with its own MySQL connection, on
+committed data: zero deadlocks, and the column equals `MAX(occurred_at)` afterwards. With
+the lock removed, the same test fails with 104 deadlocks. Also
+`test_a_backdated_interaction_does_not_move_last_interaction_at_backwards` and
+`ReconcileLastInteractionTest`.
 
 ---
 
-## 4. Concurrent editing: optimistic locking with a version column
+## 3. Interaction creation: idempotency keys enforced by the database
 
-**Problem.** Two agents (or a team lead and an agent) open the same contact and both save.
-The second save must not silently erase the first.
+**Problem.** An accidental HTTP retry (double click, a client or proxy retrying after a
+timeout) must not create a second interaction.
 
 **Options.**
-1. Last write wins. Simplest; silently loses work, which is what the brief rules out.
-2. Pessimistic locking (lock on open). Correct, but an agent who opens a contact and goes
-   to lunch blocks everyone, so it needs lock expiry, heartbeats and an override.
-3. Optimistic locking: the client sends back the version it loaded; the update applies
-   only if it still matches.
-4. Field-level merge. Resolves more cases automatically, much harder to reason about,
-   test and explain to an agent.
+1. Do nothing: duplicates erode trust in the timeline.
+2. Content-based dedup ("same note within N seconds"): guesses, and wrongly blocks a
+   genuine second "No answer" call.
+3. Disable the button while saving: necessary, and does nothing about network retries.
+4. A client-generated `Idempotency-Key` stored on the row, unique per contact.
 
-**Choice.** Option 3 with an integer `version` column (`ContactUpdater.php`). The check and
-the write are **one statement**:
+**Choice.** Option 4, plus option 3 in the UI.
+- `Idempotency-Key: <uuid>` header, required (missing or malformed is a normal 422).
+- `UNIQUE (contact_id, idempotency_key)` on `interactions`.
+- The row also stores a `request_fingerprint`: SHA-256 of author, type, note and timestamp
+  (an omitted timestamp is its own value, "server time").
+- First request: **201**. A retry with the same key **and the same fingerprint**: **200**
+  with the original interaction and `Idempotent-Replayed: true`. The same key with any
+  other request (different body, a dropped or added timestamp, another user): **422**
+  `idempotency_key_reused`, nothing written.
+- The frontend creates one key per draft, reuses it on every retry, and **locks the draft
+  after an unconfirmed failure** (network error, timeout, 5xx), offering Retry (safe) or
+  Discard. Editing it would be a new request with a new key and could log the call twice.
 
-```sql
-UPDATE contacts SET ..., version = version + 1 WHERE id = :id AND version = :loaded_version
-```
+**Why.** Only the client knows whether it is retrying; the key carries that. The guarantee
+lives in the database: if copies of a request race past the "already exists?" check, the
+unique index lets exactly one commit and the others return it. No application-level or
+Redis lock is needed (InnoDB's own row and index locks do the work).
 
-Zero affected rows means someone else saved first: the API returns **409**
-`edit_conflict` with the record **as it is now**. The UI then shows the agent, field by
-field, what the other person changed and offers two explicit choices: load theirs, or keep
-mine and save again (which sends the new version, so the overwrite is a conscious one).
+**Trade-offs.** Clients must hold a key per draft. The key and fingerprint are stored
+forever (36 + 64 characters per row); an expiry policy could clear them later. Keys are
+scoped per contact.
+
+**Tests.** `ConcurrencyTest`: six processes send the same key at once, exactly one
+interaction exists and every process gets the same id back. `InteractionTest` covers
+replay, mismatched fingerprints, another user's key and missing keys. The frontend test
+simulates a request that **commits but whose response is lost**, then a retry answered
+with the original (200), and asserts one interaction.
+
+---
+
+## 4. Concurrent editing: optimistic locking, saved under a short row lock
+
+**Problem.** Two people open the same contact and both save. The second save must not
+silently erase the first.
+
+**Options.**
+1. Last write wins: silent data loss, ruled out by the brief.
+2. Pessimistic locking while the form is open: an agent who opens a contact and goes to
+   lunch blocks everyone; needs expiry, heartbeats, overrides.
+3. Optimistic locking: the client sends back the `version` it loaded.
+4. Automatic field-level merge: more automatic, much harder to reason about and explain.
+
+**Choice.** Option 3, with two refinements.
+- `ContactUpdater` does every contact write (edit, reassignment, archive, restore) in one
+  short transaction: lock the row (`FOR UPDATE`), **re-authorize against that locked row**,
+  compare `version`, write, bump `version`. The lock lasts milliseconds and only while
+  saving; nothing is locked while someone looks at a form.
+- **The client sends only the fields the agent changed** (diffed against the values the
+  form opened with). Saving "status" never rewrites "company" with a stale copy.
+
+A stale `version` is **409** `edit_conflict` with the record as it is now. The UI shows, per
+field, what it was when the agent opened the form, what the other person saved, and what
+the agent typed, marking fields both changed. "Keep mine" merges the agent's own edits on
+top of the saved record, so the other person's untouched edits survive the second save.
+"Discard mine" loads theirs.
 
 **Why.** Conflicts are rare (agents mostly work their own contacts), so the common path
-costs nothing: no lock, no extra read, no Redis. Doing the check inside the `UPDATE` means
-there is no read-then-write window. An integer rather than `updated_at` because two saves
-in the same second share a timestamp and would slip through.
+costs one version compare. An integer rather than `updated_at`, because two saves in the
+same second share a timestamp.
+
+**Version and access are separate questions.** A version is a concurrency token, not a
+permission. If a contact is reassigned away from an agent, the agent's next save is
+answered by authorization (404: it is no longer theirs), not by a 409 that would carry the
+record's new contents to someone who may no longer see it.
 
 **Trade-offs.**
-- The losing agent redoes or re-confirms their edit. That is the price of never losing a
-  write silently, and the diff view keeps it cheap.
-- Edits to *different* fields still conflict (field merge would avoid that). Accepted for
-  simplicity at this scale.
-- `version` is required on `PATCH`; an update without it could not be checked.
-- Reassignment goes through the same versioned update, so an agent's stale form conflicts
-  after a reassignment. Logging an interaction does not bump the version (DECISION 2).
+- Edits to the *same* field still conflict and need a person to choose. Edits to different
+  fields no longer clobber each other but still produce a 409 for the second writer, so
+  they confirm with full information.
+- `version` is required on edit and on reassignment. Archive and restore bump the version
+  (so a stale form open elsewhere conflicts) but do not require one, because they
+  overwrite no field anyone edited.
+
+**Tests.** `ContactWriteTest`: stale version → 409 with the current record; reassignment
+and archive bump the version; an edit racing an archive is refused; an agent who lost the
+contact gets 404, not the record. Frontend: a mock server that applies real PATCH bodies
+proves the other agent's company change survives "Keep mine".
 
 ---
 
-## 5. Authorization: policies plus a query scope
+## 5. Authorization: policies, a query scope, and re-checks on the locked row
 
-**Problem.** Agents see and change only their own contacts; team leads see everything and
-can reassign and archive. The brief requires this to be enforced by the backend.
+**Problem.** Agents see and change only their own contacts; team leads see everything,
+reassign and archive. Enforced by the backend, not only the UI.
 
-**Options.**
-1. Role checks inside controllers. Scattered, and easy to forget on the next endpoint.
-2. Route middleware per role. Covers whole routes but cannot say "this agent, this
-   record".
-3. Laravel Policies for "may this user do X to *this* record", plus a query scope for
-   "which records may this user see at all".
+**Options.** Role checks in controllers (scattered), route middleware (cannot express
+"this agent, this record"), or Laravel Policies plus a query scope.
 
-**Choice.** Option 3.
-- `ContactPolicy` decides every record-level action (view, update, add interaction,
-  assign, archive, restore, view archived).
-- `Contact::visibleTo($user)` scopes **every** list and count query. An agent's
-  `agent_id=<someone else>` filter is ANDed with their own scope, so it returns nothing
-  rather than widening access.
-- A contact an agent may not see is answered with **404, not 403**
-  (`Response::denyAsNotFound()`), so ids cannot be probed to learn which contacts exist.
-  Team-lead-only actions on the agent's *own* contact are a 403 with a reason.
+**Choice.** Three layers that answer different questions.
+1. **`Contact::visibleTo($user)`** scopes every list and count query. An agent's
+   `agent_id=<someone else>` filter is ANDed with their own scope and returns nothing.
+2. **`ContactPolicy`** decides record actions, and every action first asks "may this user
+   see this contact at all?": if not, **404** (`denyAsNotFound()`), for every verb. Only on
+   a contact the user can see does a forbidden action get a 403 with a reason.
+3. **Authorization runs before validation** (Form Requests' `authorize()`), so a malformed
+   body sent to someone else's contact is a 404, not a 422 that would confirm the id
+   exists. Then the write itself re-checks on the locked row (DECISIONS 2 and 4), closing
+   the window between the request's check and the write (a reassignment or archive in
+   between).
 
-**Why.** The two halves answer different questions and both are needed: a policy per row
-on a list would be slow and would break pagination and counts, and a scope alone cannot
-protect `GET /contacts/{id}`. The UI hides team-lead controls from agents, but every
-authorization test in `AuthorizationTest.php` calls the API directly, the way a user
-with dev tools open could.
+**Why.** A policy per row cannot protect a list (slow, and pagination and counts would be
+wrong); a scope alone cannot protect `GET /contacts/{id}`; a check at request time alone
+can be outdated by the time the write happens.
 
-**Trade-offs.** Two mechanisms to keep consistent (they share `isTeamLead()` and are
-tested together). Archived contacts use explicit `withTrashed()` route bindings; the
-policy, not the route, decides who may see them. With a third role this should become a
-permission model instead of two branches.
+**Trade-offs.** Three places to keep consistent (they share `isTeamLead()` and the same
+policy methods, and are tested together). A third role should become a permission model.
+
+**Tests.** `AuthorizationTest`, including `test_ids_cannot_be_probed_through_any_endpoint`
+(PATCH, PUT, DELETE, restore and POST, each with malformed bodies, against an existing
+foreign contact and a missing one: identical 404s), plus the race tests above.
 
 ---
 
 ## 6. Redis: what it is used for, and what happens without it
 
-**Problem.** Use Redis for something meaningful, and do not make it a single point of
-failure for an app whose source of truth is MySQL.
+**Problem.** Use Redis where it removes real work, without making it a single point of
+failure for an application whose source of truth is MySQL.
 
-**Options considered and rejected.**
-- **A read-through cache of contacts.** Contacts are written by the people reading them;
-  caching rows means an agent saves and then sees the old value. Rejected.
-- **Sessions in Redis.** Faster, but a Redis outage would log every agent out. Sessions
-  stay in MySQL.
-- **Distributed locks** for idempotency or editing. Not needed: both guarantees live in
-  MySQL (unique index, conditional `UPDATE`), which is the stronger place for them.
+**Rejected uses.** Caching contact rows (agents would save and then see the old value);
+sessions in Redis (an outage would sign everyone out, so sessions stay in MySQL); locks
+for idempotency or editing (MySQL already provides stronger guarantees).
 
-**Choice: three uses, each removing real work.**
+**Choice.**
 
-| Use | What | Why this one | Expiry / invalidation |
-|---|---|---|---|
-| **Cache** | Agent directory (assignment dropdown and agent filter) | Read on nearly every team-lead page, changes only when staff change | 10 min TTL **and** explicit invalidation from `User` model `saved`/`deleted` events |
-| **Cache** | Per-status counts for the filter badges | A `GROUP BY` per filter change; tolerates being slightly stale | 30 s TTL, no explicit invalidation (by design: the write path should not know about every badge). Key includes the user's scope, so an agent never sees a lead's counts |
-| **Rate limiting** | Login (5/min per email+IP) and API (240/min per user) | Brute-force protection and a stop for runaway retry loops | Fixed windows, expire on their own |
-| **Queue** | `contacts:reconcile-last-interaction` batches | A full backfill over millions of rows must not run inside a request or one long transaction | Jobs retried 3 times with backoff |
+| Use | What | Expiry / invalidation |
+|---|---|---|
+| Cache | Agent directory (assignment dropdown, agent filter) | 10 min TTL, **and** invalidated from `User` `saved`/`deleted` events |
+| Cache | Per-status counts for the filter badges, per scope + agent filter (not per search term: each distinct string would be its own uncacheable aggregation) | 30 s TTL, no explicit invalidation by design |
+| Rate limiting | Login: 5/min per email+IP and 20/min per email from any IP. API: 240/min per user | Fixed windows |
+| Queue | `contacts:reconcile-last-interaction` batches | 3 tries with backoff |
 
-**What happens when Redis is unavailable.** Laravel's `failover` cache driver is
-configured so nothing user-facing depends on Redis:
+**When Redis is unavailable** (Laravel's `failover` cache driver):
+- `CACHE_STORE=redis_or_compute`: Redis, else a per-request array store. Cached reads are
+  recomputed from MySQL: slower, correct. Every failover logs `cache.failed_over`.
+- The Redis cache connection has a **0.5 s timeout and no retries** (`config/database.php`,
+  `redis.cache`). Tested against both a refused connection and a server that accepts but
+  never answers: the request still completes in well under 3 s.
+- `CACHE_LIMITER_STORE=redis_or_database`: rate limiting fails over to MySQL, so throttling
+  stays **enforced** (tested). It is **not continuous**: counts held in Redis are not
+  carried over, so at the moment of failover each key's window restarts in MySQL (an
+  attacker could get up to one extra window of attempts, 5 per email+IP, 20 per email).
+  For an internal tool I judged that acceptable versus doing a MySQL write on every API
+  request for rate limiting alone.
+- Queue dispatch fails while Redis is down; the reconcile command says so and `--sync`
+  runs it inline. The interactive path never uses the queue.
+- Measured on the Docker stack with the Redis container stopped: list, stats and agent
+  directory returned 200 in about 50 ms.
 
-- `CACHE_STORE=redis_or_compute`: Redis, then a per-request array store. Cached reads
-  simply recompute from MySQL. Pages are a little slower and correct. Each failover logs
-  `cache.failed_over` with the request id, so the degradation is visible.
-- `CACHE_LIMITER_STORE=redis_or_database`: rate limiting fails over to MySQL, so login
-  throttling is never silently switched off.
-- The Redis cache connection uses a 0.5 s timeout and no retries, so a dead Redis costs
-  one fast failure, not seconds per request.
-- Queued reconciliation cannot be dispatched; the command says so and offers `--sync`.
-  The normal write path does not use the queue, so agents are unaffected.
+**Trade-offs.** A missed invalidation during an outage is bounded by the TTL. Badge counts
+can be up to 30 s stale server-side, plus however long the page has been open (the
+frontend refetches on window focus and reconnect, not on a timer).
 
-This is tested (`RedisFailureTest` points the cache at a port with nothing listening) and
-was verified on the Docker stack by stopping the Redis container: list, stats and agent
-directory kept returning 200 in about 50 ms.
-
-**Trade-offs.** A missed invalidation while Redis is down is bounded by the TTL, not
-guaranteed. The 30 s badge cache can briefly disagree with the list beneath it; I judged
-that acceptable and would revisit it if agents found it confusing.
+**Tests.** `RedisFailureTest`: real Redis caching and invalidation, refused connection,
+unresponsive server, and throttling enforced through failover. Tests use their own Redis
+databases and key prefix, so they never read or overwrite a running app's cache.
 
 ---
 
@@ -259,61 +288,64 @@ that acceptable and would revisit it if agents found it confusing.
 
 **Problem.** Authenticate a first-party React SPA against the Laravel API.
 
-**Options.**
-1. Sanctum API tokens in `localStorage`, sent as a Bearer header. Simple, and any XSS
-   bug can read the token and use it from anywhere until it is revoked.
-2. JWTs. The same storage problem, plus revocation is hard.
-3. **Sanctum SPA authentication:** a normal Laravel session in an HttpOnly cookie, with
-   CSRF protection.
+**Options.** Sanctum tokens in `localStorage` (any XSS can steal and reuse them); JWTs
+(same storage problem, hard revocation); Sanctum's SPA mode: a normal Laravel session in
+an HttpOnly cookie, with CSRF protection.
 
-**Choice.** Option 3. The SPA calls `/sanctum/csrf-cookie`, then `/api/auth/login`; the
-session id is never readable by JavaScript. The session is regenerated on login (session
-fixation) and invalidated on logout. Login errors are identical for unknown email and
-wrong password (no account enumeration) and throttled.
+**Choice.** SPA mode. `/sanctum/csrf-cookie`, then `/api/auth/login`. The session is
+regenerated on login and invalidated on logout. Unknown email and wrong password get the
+same answer. Login is throttled per email+IP and per email.
 
-**Why.** It is the mechanism Laravel recommends for a first-party SPA, and it removes a
-whole class of token-theft risk for an internal tool. Vite (in development) and nginx
-proxy `/api` so the browser sees a single origin: no CORS, no third-party cookies.
+**Why.** It is Laravel's recommended mechanism for a first-party SPA and keeps credentials
+out of JavaScript. Vite (development) and nginx proxy `/api`, so the browser sees one
+origin: no CORS, no third-party cookies.
 
-**Trade-offs.** It requires the SPA and API to share a site, and the stateful domains
-must be configured (`SANCTUM_STATEFUL_DOMAINS`); a misconfiguration shows up as 401/419,
-which the README calls out. A mobile app or third-party integration would need tokens,
-which Sanctum also supports, as a separate guard. The frontend refreshes the CSRF cookie
-and retries once on a 419, and treats any 401 as "session over".
+**Trade-offs.** SPA and API must share a site and `SANCTUM_STATEFUL_DOMAINS` must list the
+frontend origin (otherwise 401/419). A mobile app or integration would need tokens as a
+separate guard. nginx overwrites `X-Forwarded-For` with the real peer address, so a client
+cannot pick its own IP and sidestep the per-IP throttle; behind a production load balancer
+the trusted-proxy list must be set to that balancer only.
+
+On the client: the CSRF refresh is checked (a failed refresh is an error, not a silent
+success) and shared between concurrent requests; a 419 refreshes and retries once; a 401
+ends the session; an unreachable `/auth/me` is shown as "could not check your session"
+with Retry, not as signed out.
 
 ---
 
 ## 8. Frontend state: RTK Query for server state, slices for UI state
 
-**Problem.** Structure Redux for a data-heavy CRUD app without hand-writing loading flags,
-error flags and cache invalidation for every endpoint.
+**Problem.** Structure Redux for a data-heavy CRUD app without hand-written loading flags,
+error flags and cache invalidation per endpoint.
 
-**Options.**
-1. Classic slices + thunks for everything. Very explicit, and most of it is boilerplate
-   that tends to drift (a forgotten `isLoading = false` in one branch).
-2. React Query + Redux for the rest. Two state libraries.
-3. **Redux Toolkit with RTK Query** for server data, plus small slices for client state.
+**Options.** Slices and thunks for everything (explicit, mostly boilerplate that drifts);
+React Query plus Redux (two state libraries); Redux Toolkit with RTK Query for server data
+and small slices for client state.
 
-**Choice.** Option 3.
-- **Server state** (contacts, interactions, agents, counts) lives only in the RTK Query
-  cache, with tag-based invalidation: creating an interaction invalidates that contact,
-  its timeline and the list, so the list re-sorts without any manual refetch. A
-  successful update writes the server's response (with the new `version`) straight into
-  the detail cache. A 409 on reassignment refetches the contact.
-- **Client state** has two slices: `auth` (who is signed in, mirrored from the server)
-  and `contactFilters` (search, filters, sort and the keyset cursor stack, so returning
-  from a contact restores the same list).
-- **Errors** are normalised once (`api/errors.ts`) into one `AppError` shape and rendered
-  by one `ErrorBanner`; components never inspect raw fetch errors. Network failures,
-  4xx with field errors, 404s and 5xx with a request id each render appropriately.
-- `makeStore()` is a factory, so every test gets a clean store; tests use the real store
-  and real components with MSW mocking only the network.
+**Choice.** The third.
+- **Server state** lives only in the RTK Query cache, with tag invalidation (logging an
+  interaction invalidates that contact, its timeline and the list). Argument-sensitive
+  screens use `currentData`, so a previous contact's record is never shown or acted on
+  while the next one loads, and the detail page is keyed by id so no form state carries
+  across contacts. Data on screen is revalidated on window focus and reconnect.
+- **Client state**: `auth` (who is signed in, mirrored from the server, including an
+  "unavailable" state) and `contactFilters` (search, filters, sort and the keyset cursor
+  stack).
+- **Session boundaries**: a listener middleware clears every cached response and the
+  filters whenever the identity changes (session expired, logout, login), so the next
+  person at a shared desk never sees the previous agent's data, even briefly. A logout the
+  server did not confirm is reported, not faked.
+- **Errors** are normalised once (`api/errors.ts`) and rendered by one `ErrorBanner`. 401,
+  403 and 404 on a timeline hide the cached history instead of continuing to show it.
 
-**Why.** It removes the boilerplate where bugs hide, without hiding the architecture:
-the slices that remain are the ones that hold genuinely client-side decisions.
+**Why.** It removes the boilerplate where bugs hide; the slices that remain hold genuinely
+client-side decisions.
 
-**Trade-offs.** RTK Query's cache rules (tags, `onQueryStarted`) are another concept to
-learn. Two edge cases needed deliberate handling: the interaction timeline uses one cached
-query per keyset page and resets to page one after a new interaction (otherwise an
-expanded timeline could skip a row at a page boundary), and logout resets the whole API
-cache so the next person at the desk never sees the previous agent's data.
+**Trade-offs.** RTK Query's tag and cache rules are a concept to learn. The interaction
+timeline uses one cached query per keyset page and resets to page one after a new
+interaction, because cursors computed before an insert can skip a row at a page boundary.
+
+**Tests.** Retry with the same key after a committed-but-lost save; a new key after a
+definite rejection; the 409 flow end to end against a mock that applies real PATCH bodies;
+404 without a pointless retry; session expiry clearing cached contacts; a failed logout
+not pretending; the cursor stack resetting on filter changes.

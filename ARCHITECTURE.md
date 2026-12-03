@@ -3,208 +3,208 @@
 What I would review or change before running this at the stated production scale, and how
 I would investigate the slow Contacts page described in the operational scenario.
 
-Where this document gives numbers, they were **measured**, not estimated: the schema in this
-repository loaded with 250,600 contacts and 2,005,995 interactions
-(`php artisan demo:generate-volume`), MySQL 8.0, `EXPLAIN ANALYZE`, and HTTP timings
-through the real API (single-process dev server, so production would be faster, not
-slower). Caveat: the generator spreads contacts over the 5 seeded agents, so each agent
-holds ~50k contacts. In production, 100 agents would hold ~2.5k each, making every
-agent-scoped number below about 20 times smaller.
+**About the numbers.** Every number here was measured, not estimated: this schema loaded
+with 250,600 contacts and 2,005,995 interactions (`php artisan demo:generate-volume`, then
+`php artisan contacts:reconcile-last-interaction --sync`), on MySQL 8.0, using
+`EXPLAIN ANALYZE` and HTTP timings through the real API on a single-process development
+server. They are evidence about query shape (rows read, index used, sort or no sort), not
+a production capacity benchmark: production concurrency, hardware and network will move
+absolute timings in either direction. One property of the data matters when reading them:
+the generator spreads contacts across the 5 seeded agents, so each agent owns about 50,000
+contacts, far more than the ~2,500 each of 100 real agents would own. Agent-scoped numbers
+below are therefore measured on an unusually large agent.
 
 ---
 
-## 1. Reading the scale honestly
+## 1. Reading the scale
 
 | Target in six months | What it means |
 |---|---|
-| 250,000 contacts | A small table. It fits in the InnoDB buffer pool many times over |
-| 10,000,000 interactions | A medium table, append-only, almost always read by `contact_id` |
-| 100 concurrent agents | Session and connection counts that one database handles easily |
-| ~30 requests/second at peak | Comfortable for one or two PHP-FPM containers and one MySQL primary |
+| 250,000 contacts | A small table; it and its indexes fit in memory |
+| 10,000,000 interactions | A medium table, append-only, read almost only by `contact_id` |
+| 100 concurrent agents | Modest session and connection counts |
+| ~30 requests/second at peak | One or two PHP-FPM containers and one MySQL primary |
 
-Nothing here calls for sharding, a message bus or splitting services, and adding them now
-would add failure modes without removing any. **The real risk at this size is query
-shape**: a single list endpoint that sorts 250,000 contacts by a value derived from 10
-million interactions falls over long before the hardware does. So most of this document
-is about making the expensive queries cheap, proving it, and keeping it that way.
+Nothing here calls for sharding, a message bus or service splits; adding them would add
+failure modes without removing any. The real risks at this size are **query shape** (one
+list query that sorts by an aggregate over 10M rows falls over long before the hardware)
+and **correctness under concurrency** (100 people working the same records). Most of this
+document is about those two.
 
 ---
 
 ## 2. Database indexes
 
-Every non-trivial index, the query it serves, and the measured result at 250k / 2M:
+Every non-trivial index, the query it serves, and what was measured:
 
-| Index | Serves | Measured |
+| Index | Serves | Measured (250k / 2M) |
 |---|---|---|
-| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list, most recent interaction first. The common case: an agent only ever sees their own contacts | Agent + status filter, first page: **0.44 ms** |
+| `contacts (assigned_agent_id, archived_at, last_interaction_at, id)` | Agent's list by most recent interaction (the most common query) | Agent + status filter, first page: 0.44 ms |
 | `contacts (assigned_agent_id, archived_at, created_at, id)` | Agent's list by creation date | same shape |
-| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status. Also covers the status-count query | Lead, `status=pending`: 22 ms over HTTP |
+| `contacts (status, archived_at, last_interaction_at, id)` | Team lead filtered by status; covering index for status counts | `status=pending` over HTTP: 22 ms |
 | `contacts (status, archived_at, created_at, id)` | Same, by creation date | |
-| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: **0.20 ms** |
-| `contacts (archived_at, created_at, id)` | Team lead by creation date; keyset deep pages | Page at depth 200,000: **0.19 ms** |
-| `interactions (contact_id, occurred_at, id)` | Contact timeline, newest first. Also serves the per-contact `MAX()` in the reconciliation job | **0.12 ms**. This is why contact pages stay fast at any size |
-| unique `interactions (contact_id, idempotency_key)` | Retry safety (DECISIONS 3), enforced by the database | |
+| `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.20 ms |
+| `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.19 ms |
+| `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | 0.12 ms |
+| unique `interactions (contact_id, idempotency_key)` | Retry safety, enforced by the database (DECISIONS 3) | |
 | `users (role, name)` | Agent directory | |
 
-Design rules behind them:
+Why they look like this:
+- `archived_at` sits right after the equality columns because every list query has
+  `archived_at IS NULL`, which MySQL treats as an equality. Before, it was outside the
+  indexes; moving it in took the agent-scoped filtered list from 2.5 ms to 0.44 ms and
+  agent status counts from 264 ms to 97 ms on the same data.
+- Each list index ends in `(sort column, id)`, so for these query shapes keyset pages are
+  read in index order with no sort step.
 
-- **`archived_at` sits right after the equality columns.** Every list query has
-  `archived_at IS NULL`, which MySQL treats as an equality, so the filter is evaluated in
-  the index instead of a row lookup per candidate. I first had it outside the indexes;
-  moving it in took the agent-scoped filtered list from 2.5 ms to 0.44 ms and agent
-  status counts from 264 ms to 97 ms on the same data.
-- **Every list index ends in `(sort column, id)`**, so keyset pagination reads straight
-  off the index in order, with a unique tie-breaker, and never needs a filesort.
-- **Not indexed on purpose:** `interactions.type` (four values, no selectivity),
-  `interactions.note` (would need full-text, and nothing searches it), and the searched
-  contact columns (see below).
+Where they do **not** help, stated rather than left to be found:
+- **Agent + status filter** uses the agent index; status is then a residual filter on rows
+  read in order. Cheap at 2.5k contacts per agent; a 4-column `(agent, archived, status, …)`
+  index would remove it if it ever showed in the slow log.
+- **Archived list** (`archived_at IS NOT NULL`) is a range, so it sorts. Archived contacts
+  are a small set; acceptable.
+- **Team lead's unfiltered status counts**: the optimizer picks the `archived_at` index and
+  aggregates through a temporary table (~460 ms), although a covering scan of the status
+  index takes 86 ms. Cached for 30 s and only team leads trigger it, so I left it; the fix
+  if needed is an index hint on that one query or a small counter table.
+- **Search**: `LIKE '%term%'` cannot use a B-tree. A team-lead search that matches nothing
+  scans all 250k rows: about 600 ms (p50 616 ms over HTTP). Inside one agent's scope it is
+  bounded by their contacts (133 ms for the 50k-contact test agent). When team-lead search
+  becomes a real workflow: a MySQL `FULLTEXT` index (ngram parser) on name, email and
+  company plus a prefix-indexed E.164 phone column. Not Elasticsearch for one screen.
 
-**Search is the one honest gap.** `LIKE '%term%'` cannot use a B-tree. Measured: a team
-lead searching for something that matches nothing scans all 250k rows in **~600 ms**
-(p50 616 ms over HTTP). Inside one agent's scope it is bounded by their contacts: 133 ms
-for the skewed 50k-row test agent, so single-digit milliseconds for a real 2.5k-contact
-agent. I would ship it, watch it in the slow-query log, and when team-lead search becomes
-a real workflow, move to a MySQL `FULLTEXT` index (ngram parser) on name, email and
-company plus a prefix-indexed normalised phone column. I would not add Elasticsearch for
-one screen: it is a second datastore to keep in sync.
-
-**One optimizer surprise worth knowing.** For the team lead's unfiltered status counts,
-MySQL picks the `archived_at` index and aggregates through a temporary table (~460 ms),
-although a covering scan of the status index does it in **86 ms**. I did not add an index
-hint: the result is cached for 30 seconds (DECISIONS 6), only team leads trigger the
-unfiltered version, and hints are brittle across MySQL upgrades. If it appears in the slow
-log, the fix is `FORCE INDEX (contacts_status_recent_idx)` on that one query, or a small
-counter table maintained on write.
+Not indexed on purpose: `interactions.type` (four values), `interactions.note` (nothing
+searches it).
 
 ---
 
-## 3. Query behaviour, and the change that matters most
+## 3. Query behaviour: the change that matters most
 
-"Sort by most recent interaction" is the expensive requirement in the brief, because the
-sort key lives in the other, forty-times-larger table. Done naively it is a join with
-`GROUP BY` and `MAX()`.
+"Sort by most recent interaction" is the expensive requirement, because the sort key lives
+in the forty-times-larger table. This codebase denormalises it onto
+`contacts.last_interaction_at`, maintained in the insert transaction (DECISIONS 2).
 
-**The change: denormalise `last_interaction_at` onto `contacts`** (DECISIONS 2), written in
-the same transaction as the interaction insert, only ever moving forward, and indexed.
-
-Measured, same data, first page of 26 sorted by most recent interaction:
-
-| Query | Rows read | Time |
+| First page of 26, sorted by most recent interaction | Rows read | Time |
 |---|---|---|
-| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | **1.5 s to 12 s** depending on the plan the optimizer picks |
-| Denormalised column + index (what this code does) | 26 | **0.20 ms** |
+| Naive `LEFT JOIN interactions … GROUP BY … MAX(occurred_at)` | all 2,005,995 interactions, then a sort | 1.5 s to 12 s depending on the plan chosen |
+| Denormalised indexed column (this code) | 26 | 0.20 ms |
 
-That is roughly four orders of magnitude, and the gap grows linearly with the interactions
-table. The column can drift if anything writes interactions outside the API; the
-`contacts:reconcile-last-interaction` command repairs it in batches (section 6).
+The gap grows with the interactions table, which is exactly the operational scenario in
+section 11.
 
 ---
 
 ## 4. Pagination strategy
 
-Keyset pagination (DECISIONS 1), measured at depth 200,000 sorted by creation date:
-
-| Strategy | Time |
+| Sorted by creation date, at depth 200,000 | Time |
 |---|---|
-| `LIMIT 26 OFFSET 200000` | **295–400 ms** (reads and sorts 200,026 rows, throws away 200,000) |
-| Keyset: continue after `(created_at, id)` of the last row seen | **0.19 ms** |
+| `LIMIT 26 OFFSET 200000` (reads and sorts 200,026 rows, discards 200,000) | 295–400 ms |
+| Keyset: continue after `(created_at, id)` of the last row | 0.19 ms |
 
-OFFSET gets slower with every page and is slowest exactly where nobody tests. Keyset costs
-the same on every page. The trade-off is Previous / Next instead of numbered pages, which
-suits a working queue that agents scroll. If numbered pages are ever required, I would cap
-the depth (e.g. first 50 pages) rather than allow unbounded offsets.
+Keyset cost is flat for the indexed query shapes above. Pages follow the live order rather
+than a snapshot (a row that moves above the cursor is reachable via Refresh; no row
+repeats). If numbered pages are ever required, I would cap depth rather than allow
+unbounded offsets.
 
 ---
 
 ## 5. Caching
 
-Redis caches only data that is read constantly and written rarely, and never a contact
-row (an agent would save and then see the old value). Today: the agent directory
-(invalidated on staff changes) and status counts (30-second TTL). Laravel's `failover`
-driver falls back to computing from MySQL if Redis is down, which I verified by stopping
-the Redis container under load: every endpoint kept returning 200. Full detail in
-DECISIONS 6.
+Redis caches only data read constantly and written rarely, never a contact row: the agent
+directory (invalidated on staff changes) and per-scope status counts (30 s). Laravel's
+`failover` driver recomputes from MySQL when Redis is down, and a 0.5 s timeout with no
+retries bounds what a hung Redis can cost (DECISIONS 6).
 
-What I would add at scale, in order, and only when the slow log or p95 says so: the
-counts fix in section 2; HTTP caching headers (`ETag`) on the agent directory; nothing
-on contact detail, which is already ~16 ms end to end.
+What Redis failure actually means, precisely: cached reads get slower and stay correct;
+rate limiting stays enforced but its counters restart in MySQL at the moment of failover;
+queued reconciliation cannot be dispatched (run it with `--sync`); nothing on the agent's
+interactive path depends on Redis. Verified by stopping the Redis container: list, stats
+and agent directory returned 200 in about 50 ms.
+
+What I would add at scale, only if p95 or the slow log asks for it: the counts fix in
+section 2, and `ETag`s on the agent directory. Not a contact cache.
 
 ---
 
-## 6. Queues
+## 6. Queues and background work
 
-The rule: **queue the repair, not the happy path.** Updating `last_interaction_at` stays
-in the insert transaction, because an agent who logs a call and then sees the list in the
-old order will report a bug.
+The rule: **queue the repair, not the happy path.** `last_interaction_at` is maintained in
+the insert transaction.
 
-What runs on the queue today: `contacts:reconcile-last-interaction` splits the contacts
-table into id ranges (500 by default) and dispatches one job per range. Each job's
-`UPDATE … SET last_interaction_at = (SELECT MAX …)` touches a few hundred rows for
-milliseconds, so a full backfill over millions of interactions never holds a long lock.
-On the test data the whole table reconciled in 126 batches. It is scheduled nightly for
-contacts with recent activity, as a safety net against drift.
+The queue runs `contacts:reconcile-last-interaction`: one job per explicit list of contact
+ids (500 by default), each an `UPDATE … WHERE id IN (…)` recomputing `MAX(occurred_at)`
+through the timeline index. Row locks are held for milliseconds per batch, so a backfill
+over millions of interactions never holds one long lock. On the test data
+(`--chunk=2000`, inline) the whole table reconciled in 126 batches. It is run on demand
+(backfill, imports), not scheduled: the API path keeps the column correct.
 
-What I would move to the queue as the product grows: outbound notifications or webhooks
-(for example to a CRM), audit logging if it grows beyond one insert, and exports.
-Operationally: Horizon (or at least queue-depth and failed-job alerts), and a dead-letter
-review process for jobs that exhaust their retries.
+Concurrency on the hot path, measured: 8 processes logging interactions on one contact
+produced 859 deadlocks in 1,200 inserts while the code inserted first and updated the
+contact second; locking the contact row first made it 0. A multi-process test now guards
+this (DECISIONS 2).
+
+At scale I would also move outbound notifications/webhooks and exports to the queue, run
+Horizon (or alert on queue depth and failed jobs), and review failed jobs routinely.
 
 ---
 
 ## 7. Application scaling
 
-The application is stateless: sessions live in MySQL, cache and queue in Redis, nothing
-in the PHP process. Scaling out means more containers behind the load balancer.
+The app is stateless (sessions in MySQL, cache and queue in Redis), so scaling out is more
+containers behind a load balancer.
 
-- At 30 requests/second with ~20–30 ms typical responses, the load is one or two busy
-  PHP-FPM workers. I would still run **two app containers from day one**, so a deploy or a
-  crashed container is not an outage.
-- Size PHP-FPM `pm.max_children` against MySQL `max_connections` (each FPM worker can hold
-  a connection). The first real limit at higher scale is database connections, not CPU.
+- At ~30 requests/second with typical responses of 15–30 ms (measured above, on a dev
+  server), the load is a handful of busy PHP-FPM workers. I would still run **two app
+  containers from day one** so a deploy or crash is not an outage.
+- Size PHP-FPM `pm.max_children` against MySQL `max_connections`; connections are the
+  first real limit, not CPU.
 - Production image: code baked in, `composer install --no-dev -o`, `config:cache`,
-  `route:cache`, `APP_DEBUG=false`, the SPA built once and served as static files by nginx
-  (or a CDN), Laravel Octane only if profiling ever shows bootstrap cost matters.
+  `route:cache`, `APP_DEBUG=false`, the built SPA served as static files, ports not
+  published, real secrets from the platform, trusted proxies set to the load balancer only.
 
 ---
 
 ## 8. Database scaling
 
-Only as each step becomes necessary, in this order:
+Only as each step becomes necessary:
 
-1. **Indexes and query shape** (sections 2 to 4). This covers the stated scale on its own.
-2. **Connection and buffer tuning**: buffer pool sized to hold both tables and their
-   indexes (a few GB), slow-query log on.
-3. **A read replica** for reporting and exports. Not for the agent screens: replication
-   lag breaks read-after-write (an agent saves and is redirected to a stale page), so
-   anything that reads what the user just wrote must go to the primary. Laravel's
-   `sticky` connection option handles the common case.
-4. **Interactions retention**: the table is append-only and old rows are rarely read, so at
-   hundreds of millions of rows I would partition by `occurred_at` (or move old years to
-   cold storage). 10M rows does not need this.
+1. **Indexes and query shape** (sections 2–4). This covers the stated scale on its own.
+2. **Buffer pool and slow-query log**: buffer pool sized to hold both tables and indexes;
+   slow log at ~200 ms.
+3. **A read replica** for reporting and exports, not for agent screens. Replication lag
+   breaks read-after-write: an agent saves, the next request reads a replica that has not
+   caught up. Laravel's `sticky` option only covers reads later in the *same* request; for
+   the next request the app must route that user's reads to the primary for a short window
+   after a write (for example, a "wrote recently" flag in the session), or simply keep
+   interactive screens on the primary.
+4. **Interactions retention**: at hundreds of millions of rows, move old interactions to an
+   archive table (or cold storage) in batches. Native MySQL partitioning is **not** a drop-in
+   here: InnoDB does not support foreign keys on partitioned tables, and every unique key
+   must include the partitioning column, so `UNIQUE (contact_id, idempotency_key)` and the
+   foreign keys would have to be redesigned first. 10M rows needs none of this.
 5. **Sharding**: I would want a far stronger reason than anything in this brief.
 
-Schema changes on the large table should use online DDL (`ALGORITHM=INPLACE, LOCK=NONE`)
-or gh-ost/pt-online-schema-change, and backfills always in batches, as above.
+Schema changes on the large table: online DDL (`ALGORITHM=INPLACE, LOCK=NONE`) or gh-ost;
+backfills always in small batches.
 
 ---
 
 ## 9. Observability
 
-- **Every request has an id** (`X-Request-Id`, generated if absent). It is attached to
+Implemented:
+- **A request id on every request** (`X-Request-Id`, generated if absent), attached to
   every log line and returned in every error body, so an agent's screenshot of an error
-  leads straight to the server logs. Implemented.
-- **Logs to stderr**, collected by the container platform, with the request id in every
-  line's context. Implemented (`LOG_CHANNEL=stderr`). In production I would switch the
-  formatter to JSON so logs are queryable by field.
-- **Cache failover is logged** (`cache.failed_over`) so a Redis problem shows up as a
-  warning, not as an unexplained rise in database load. Implemented.
-- **Slow-query log with a low threshold** (e.g. 200 ms). The most useful single signal
-  for this application: every plausible failure here is a query that got worse.
-- **Per-endpoint latency at p50/p95/p99 and error rate split into 4xx and 5xx** (APM such
-  as OpenTelemetry or Sentry Performance). Averages hide exactly the operational
-  scenario below. The one number I would put on a dashboard: **p95 of `GET /api/contacts`**.
-- **Queue depth, job failures, Redis hit rate, MySQL connections and buffer-pool hit rate.**
-- **Alerts on symptoms, not causes**: p95 on the list endpoint, 5xx rate, failed jobs.
+  leads to the exact log lines.
+- **Logs to stderr** with that context; `cache.failed_over` warnings when Redis degrades.
+- **A consistent error envelope** with stable `code`s, so error rates can be grouped by
+  cause.
+
+Would add before production:
+- APM (OpenTelemetry or similar): p50/p95/p99 and error rate per endpoint, 4xx and 5xx
+  separately. The one number on the dashboard: **p95 of `GET /api/contacts`**.
+- Slow-query log; MySQL lock waits and deadlocks (`performance_schema`); buffer-pool hit
+  rate; connections. Queue depth and failed jobs. Redis availability and hit rate.
+- JSON log formatting; alerts on symptoms (p95, 5xx rate, failed jobs), not causes.
 
 ---
 
@@ -212,13 +212,15 @@ or gh-ost/pt-online-schema-change, and backfills always in batches, as above.
 
 | Failure | Behaviour |
 |---|---|
-| MySQL down | The API returns 500 with the standard envelope and request id; the frontend shows a retryable error. Nothing can be served correctly without the source of truth, so failing fast is right |
-| Redis down | Cache fails over to computing from MySQL; rate limiting fails over to MySQL; sessions are unaffected (MySQL). Queue dispatch fails and the reconcile command says so (`--sync` works). Verified by stopping the container |
-| Queue worker down | Reconciliation lags. The interactive path never depends on the queue |
-| A retried POST | Idempotency key: no duplicate interaction (DECISIONS 3) |
-| Two people editing | 409 with the current record and a diff in the UI (DECISIONS 4) |
-| Session expired mid-work | 401 sends the user to sign in, 419 refreshes the CSRF cookie and retries once |
-| Any failed request in the UI | Every screen has loading and error states with retry; unknown errors never leak internals (`APP_DEBUG=false` returns a generic message plus the request id) |
+| MySQL down | 500 with the standard envelope and request id; the UI shows a retryable error. The app cannot answer correctly without its source of truth, so it fails fast. The container bootstrap gives up after 2 minutes with an actionable message instead of hanging |
+| Redis down or hung | Cache recomputes from MySQL within the 0.5 s timeout; rate limiting continues in MySQL (counters restart); sessions unaffected; queue dispatch fails with a message and `--sync` works |
+| Queue worker down | Reconciliation lags. The interactive path never depends on it |
+| Lock contention on a busy contact | Writers queue on the contact row; transient lock errors are retried up to 3 times |
+| A retried POST, or a response lost after commit | Idempotency key + fingerprint: one interaction. The UI says "could not confirm", keeps the draft and its key, and offers Retry or Discard |
+| Two people editing | 409 with the current record; only changed fields are sent; the UI shows the diff and the person decides |
+| Access lost mid-session (reassigned, archived) | Writes re-authorize on the locked row: 404, never the record's new contents. The UI hides cached history on 401/403/404 |
+| Session expired | 401 ends the session and clears all cached data; 419 refreshes CSRF and retries once |
+| Sign-out request fails | The UI says sign-out was not confirmed and offers Retry, instead of showing a login screen a refresh would undo |
 
 ---
 
@@ -227,73 +229,77 @@ or gh-ost/pt-online-schema-change, and backfills always in batches, as above.
 > Agents report that the Contacts page became very slow after the interaction table grew to
 > several million rows. Individual contact pages still load normally.
 
+### Starting point
+
+Two readings of the report, and the investigation has to work for both:
+
+- **The list query reads `interactions`.** The classic cause: sorting contacts by an
+  aggregate over interactions. This is the design this codebase deliberately avoids
+  (section 3), but it is what a first version very often ships, and it matches the report
+  exactly: it degrades with *interactions* growth, and contact pages, which read one
+  contact's rows through `(contact_id, occurred_at, id)`, stay fast.
+- **The list query does not read `interactions`** (this codebase). Then growth hurts it
+  indirectly, and the candidates are different: the status-count aggregation (it runs
+  beside every list load), search scans, buffer-pool pressure (a larger interactions table
+  and its indexes can push contacts pages out of memory), lock contention on hot contact
+  rows (every interaction insert now updates its contact row and three of its index
+  entries), a running reconciliation or backfill, or a plan change after statistics moved.
+
+Fast contact pages tell me the timeline index works and MySQL answers cheap indexed queries.
+They do not prove the database is healthy overall. So I start from evidence, not from my
+favourite hypothesis.
+
 ### What I would inspect first
 
-The report itself narrows it down. **Individual contact pages are still fast.** They read
-interactions by `contact_id` through `(contact_id, occurred_at, id)`. So the interactions
-table is healthy, its index is used, and the database is not generally overloaded.
-
-What is different about the Contacts page? It is the only screen that touches
-interactions **without** a `contact_id`: when it sorts by most recent interaction, it has
-to look at every contact's latest interaction. And the slowdown tracks the *interactions*
-table's growth, not the contacts table's. So my first hypothesis, before opening anything,
-is the "sort by most recent interaction" query.
-
-Then, in order:
-
-1. **APM / request metrics**: p95 of `GET /api/contacts` over time, lined up against table
-   growth and deploys. Is it every request, or only some parameter combinations?
-2. **The slow-query log** for that window, ranked by total time. I expect the list query at
-   the top, with "rows examined" in the millions for a result of 25.
-3. **`EXPLAIN ANALYZE` of that exact query.** I am looking for a scan or a join over
-   `interactions`, `Using temporary`, `Using filesort`.
-4. **Split by parameters**: is it slow only when sorted by most recent interaction? Only on
-   deep pages (an `OFFSET` problem)? Only with a search term (the `LIKE` problem)? Each
-   points to a different cause.
+1. **Which request is slow.** APM or access logs: is it `GET /api/contacts`, or
+   `/api/contacts/stats` that loads with it? p95 over time, aligned with table growth,
+   deploys and reconciliation runs. Agents' request ids from error screenshots.
+2. **Which parameters.** Split latency by `sort`, `search` present, `status`/`agent_id`,
+   and page depth. Each points to a different cause.
+3. **The slow-query log** for that window, ranked by total time, with `Rows_examined`
+   versus `Rows_sent`. That ratio is the clearest single number for this class of problem.
+4. **`EXPLAIN ANALYZE` of the exact slow statement**, captured with its real parameters.
 
 ### Metrics and logs I would want
 
-- p50/p95/p99 and request rate for the list endpoint, broken down by `sort`, `search`
-  present or not, and page depth
-- the slow-query log with `Rows_examined` vs `Rows_sent`. **Their ratio is the clearest
-  single number for this class of problem**: millions examined for 25 sent
-- MySQL `Created_tmp_disk_tables` and `Sort_merge_passes` (temp tables and filesorts
-  spilling to disk), buffer-pool hit rate, CPU vs IO wait during the slow periods
-- the request ids of agents' reports, to pull their exact queries
+- p50/p95/p99 and rate for the list and stats endpoints, by parameter combination
+- slow-query log with rows examined/sent; `Created_tmp_disk_tables`, `Sort_merge_passes`
+- InnoDB buffer-pool hit rate and pages read from disk; CPU vs IO wait
+- lock waits and deadlocks (`performance_schema.data_lock_waits`, `SHOW ENGINE INNODB STATUS`)
+- Redis failover warnings and cache hit rate (a cold or failing cache moves load to MySQL)
+- queue activity (was a reconciliation running?)
 
-### Likely causes, most likely first
+### Likely causes, and how each shows up
 
-1. **The list sorts by an aggregate over interactions** (a `JOIN` + `GROUP BY` + `MAX`, or
-   a correlated subquery). Matches every symptom: contact pages unaffected, cost growing
-   with interactions, not contacts. Measured on our data: 1.5–12 s for one page.
-2. **`OFFSET` pagination.** Deep pages slow down linearly. It would have been getting
-   worse gradually, and only for people who page deep. Measured: ~300–400 ms at depth 200k.
-3. **A missing or unused index on `interactions (contact_id, …)`.** Unlikely, because the
-   contact page is fast, but it is one `EXPLAIN` to rule out.
-4. **Unindexed `LIKE '%term%'` search** on contacts. Real, but it scales with *contacts*, so
-   it fits the timing badly. Likely a second, independent finding of the same investigation.
-5. **Lock contention or a long-running backfill/migration** on contacts, if the slowness
-   is intermittent. `SHOW ENGINE INNODB STATUS` and `performance_schema` lock waits.
+| Cause | Signature |
+|---|---|
+| List sorts by an aggregate over interactions | Slow only with "most recent interaction" sort; millions examined for 26 sent; temporary table + filesort. Measured here: 1.5–12 s vs 0.20 ms |
+| `OFFSET` pagination | Slower with depth, getting worse gradually; fine on page one. Measured: ~300–400 ms at depth 200k |
+| Status counts | `/stats` slow, list itself fine; team lead unfiltered ~460 ms here, worse on a cold cache or with Redis down |
+| Search scan | Slow only with a search term, scaling with contacts not interactions (~600 ms worst case here) |
+| Buffer-pool pressure | Everything a bit slower, more disk reads, hit rate dropping as interactions grow |
+| Hot-row lock contention | Latency spikes during busy periods, lock waits on `contacts` rows |
+| Plan regression | A previously fast statement changes plan after growth; `EXPLAIN` differs from the known-good plan |
 
 ### How I would verify the cause
 
-Run the list query by hand on a production-sized copy, `EXPLAIN ANALYZE`, sorted by most
-recent interaction **and** by creation date, with everything else equal. If creation date
-is fast and most recent interaction is slow, the cause is proven with one controlled
-comparison. Then confirm the fix on the same copy before touching production. I would not
-add indexes speculatively: the temptation with a slow page is to add indexes and hope,
-which costs writes and proves nothing.
+Reproduce on a production-sized copy and change one variable at a time: the same list
+request sorted by most recent interaction and by creation date; with and without search;
+page one and a deep page; with the stats call disabled. One controlled comparison proves a
+cause; I would not add indexes speculatively, which costs writes and proves nothing.
 
 ### Potential fixes, and their risks
 
 | Fix | Risk, and how to contain it |
 |---|---|
-| **Denormalise `last_interaction_at` onto `contacts`, indexed** (what this codebase does) | Adding the column is cheap with online DDL. The **backfill** over millions of rows is the dangerous part: one `UPDATE` locks the table and turns a slow page into an outage. Run it in small batches on the queue (`contacts:reconcile-last-interaction`). Deploy order: add column → write path keeps it current → backfill → switch the sort to it → verify p95. Duplicated state can drift: the nightly reconcile catches it |
-| **Switch to keyset pagination** | API contract and UI change (no numbered pages). Ship behind the same endpoint with a cursor parameter, so old clients keep working during rollout |
-| **FULLTEXT search** | Different matching semantics (word-based, minimum token size), so results change for agents. Needs a product decision and an index build on a large table, online |
-| **Read replica for the list** | Treats the symptom, adds replication lag and read-after-write bugs, and costs money. Not the first move here |
-| **Cache the list in Redis** | Every write invalidates it, and agents see stale data after their own edits. Wrong fix for this problem |
+| **Denormalise `last_interaction_at`** (what this code does) | Adding the column is cheap with online DDL; the backfill is the dangerous part (one big `UPDATE` locks the table). Run it in batches on the queue. Order: add column → keep it current on write → backfill → switch the sort → verify p95. Lock the parent row before the child insert, or concurrent inserts deadlock (measured) |
+| **Keyset pagination** | API and UI change (no numbered pages); pages follow live order. Roll out behind the same endpoint with a cursor parameter |
+| **Counts**: index hint, counter table, or drop counts from the hot path | A counter table is duplicated state that needs its own consistency story |
+| **FULLTEXT search** | Different match semantics; a product decision and an online index build |
+| **More buffer pool / bigger instance** | Treats pressure, not shape; cheap and quick as a stopgap while the real fix ships |
+| **Read replica for the list** | Replication lag and read-after-write bugs; treats the symptom. Not a first move |
+| **Cache the list in Redis** | Agents would see stale data after their own edits. Wrong fix |
 
-The right order is: confirm with one comparison, ship the denormalised column with a
-batched backfill, watch p95 return to normal, keep the reconcile job running, then fix
-pagination and search on their own schedule.
+The order I would follow: identify the endpoint and parameters, prove the cause with one
+controlled comparison, fix the shape (batched, with a verified rollout), confirm p95 returns
+to normal, then improve pagination, counts and search on their own schedule.

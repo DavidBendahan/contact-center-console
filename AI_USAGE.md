@@ -1,117 +1,149 @@
 # AI USAGE
 
-> **DAVID: read this note, then delete it before submitting.**
-> Everything below is a factual record of how the work was produced, except section 3,
-> which only you can answer truthfully. The interview will test it ("walk me through
-> `KeysetPaginator`", "why does a replay return 200?"), so section 3 should list what you
-> have actually read and can explain. Section 4 is the part they care most about: every
-> item there really happened during this build.
-
 ## 1. Tools used
 
 | Tool | Used for |
 |---|---|
-| **Claude (Anthropic), as a coding agent** | Scaffolding, most of the implementation (Laravel and React), the test suites, Docker and CI files, running everything (tests, static analysis, a browser end-to-end run, the Docker stack, a simulation of each CI job), and the first drafts of these documents |
-| **ChatGPT (OpenAI)** | An independent review of the finished solution against the brief: it saw the assessment and the code and was asked to find weaknesses. What was accepted and rejected is in section 4 |
-| Laravel, Redux Toolkit, MSW and MySQL documentation | Checking framework behaviour the AI was unsure of (Laravel 13's `failover` cache driver, MSW v3's option names, `denyAsNotFound()` rendering) |
+| **Claude (Anthropic), as a coding agent** | Scaffolding, most of the implementation (Laravel and React), the test suites, Docker and CI files, running everything (tests, static analysis, a browser end-to-end run, the Docker stack, each CI job's script in its image, load tests at 250k/2M rows), and the first drafts of these documents |
+| **ChatGPT (OpenAI)** | An independent adversarial review: it received the brief and every source file and was asked to review as a strict hiring manager. Section 5 lists what it raised and what was done with it |
+| Laravel, Redux Toolkit, MSW and MySQL documentation | Checking behaviour the AI was unsure of (Laravel 13's `failover` cache driver, MSW v3's option names, `denyAsNotFound()` rendering, InnoDB foreign-key locking) |
 
 ## 2. How I used them
 
 I treated the agent like a fast engineer whose work I direct and review, which is how I
-already work: I run AI agents daily and nothing they produce merges without a person
-approving it.
+already work: AI agents do a lot of my implementation and nothing they produce ships
+without a person approving it.
 
-- **I set the design before code was written.** The six core decisions (keyset
-  pagination, the denormalised `last_interaction_at`, database-enforced idempotency,
-  optimistic locking, policies plus scope, Redis as an optimisation only) were written
-  down first and the implementation was built to them, not the other way round.
-- **Generated, then verified by running it.** Nothing was accepted because it looked
-  right. The rule was: if a document claims it, a test or a measurement proves it.
-  That is why there is a test that walks every keyset page, a test that points Redis at
-  a dead port, and real `EXPLAIN ANALYZE` numbers in ARCHITECTURE.md rather than
-  estimates.
+- **The design came first.** The core decisions (keyset pagination, the denormalised
+  `last_interaction_at`, database-enforced idempotency, optimistic locking, policies plus a
+  scope, Redis as an optimisation only) were written down before code, and the
+  implementation was built to them.
+- **Claims are proven by running them, not by reading them.** If a document says it, a test
+  or a measurement backs it: a test that walks every keyset page, tests with Redis refused
+  and with Redis hung, six real OS processes racing on one contact, `EXPLAIN ANALYZE` on
+  250k contacts and 2M interactions rather than estimates.
+- **A second AI as the adversary.** One model wrote the code; a different one, with no
+  stake in it, was asked to break it. Its review was then checked against the code
+  (section 5): most of it was right, some of it was not.
 - **Laravel is the framework I use least**, so the backend got the most scrutiny, and
-  every framework behaviour the design depends on is pinned by a test rather than
-  assumed.
+  every framework behaviour the design depends on is pinned by a test rather than assumed.
 
 ## 3. What I reviewed manually
 
-> DAVID: replace this block with what you have genuinely read. Suggested minimum, in
-> order of how likely they are to come up: `ContactUpdater`, `InteractionRecorder`,
-> `KeysetPaginator`, `ContactPolicy` + `Contact::visibleTo`, the contacts migration
-> (be ready to justify each index), `bootstrap/app.php` (error envelope),
-> `AddInteractionForm.tsx`, `ContactForm.tsx`, `contactFiltersSlice.ts`, and the tests.
+> **To complete by David before submitting:** list the files you have personally read line
+> by line and can explain in the interview.
 
-Every line was reviewed before commit, with the heaviest attention on four areas where a
-plausible-looking mistake is expensive:
+How the work was checked, independent of who read which file:
 
-- **Authorization:** that every list and count query is scoped, and that an agent gets
-  404, not someone else's data, by calling the API directly in tests.
-- **Queries on list endpoints:** checked with `EXPLAIN ANALYZE` against 250k contacts
-  and 2M interactions, not by reading the code.
-- **Concurrency paths:** the optimistic-lock `UPDATE` and the unique-index race handling.
-- **Tests themselves:** a generated test that asserts current behaviour instead of
-  intended behaviour is worse than none, so each test was read for what it proves.
+- **Authorization**: every endpoint called directly, as the wrong user, with valid and
+  malformed bodies, against an existing foreign contact and a missing one (identical 404s).
+- **Queries**: every list and count shape run through `EXPLAIN ANALYZE` at production
+  volume; the numbers in ARCHITECTURE.md are those runs.
+- **Concurrency**: reproduced, not reasoned about. The deadlock below was observed under
+  load before it was fixed, and the fix is guarded by a test that fails without it.
+- **Tests themselves**: a generated test that asserts current behaviour instead of intended
+  behaviour is worse than none. One was found and corrected (item 8 below), and the
+  concurrency test was checked by removing the fix and watching it fail.
+- **The real stack**: a cold `docker compose down -v && up` from a fresh clone, then a
+  scripted browser run of the main flows: an agent's list and paging, adding an
+  interaction, an edit conflict resolved with "Keep mine" (both people's edits survive),
+  and the team lead's filters, reassignment and archive.
 
-## 4. Suggestions I rejected, corrected or substantially changed
+## 4. Mistakes found during the build
 
-Each of these was produced by an AI tool during this build and changed before it shipped.
+Each of these was produced by an AI tool and changed before it shipped.
 
-**1. A framework version with open security advisories.** The first scaffold used
-Laravel 11. `composer audit` reported seven advisories (including a high-severity
-request-body DoS) fixed only in 12.x/13.x. *Changed:* rebuilt on Laravel 13 before
-writing any code. *Signal:* I run `composer audit` on any new project; a Team Lead
-submission should not ship a known-vulnerable framework.
+**1. A framework version with open security advisories.** The first scaffold used Laravel
+11. `composer audit` reported seven advisories (including a high-severity request-body
+DoS) fixed only in 12.x/13.x. *Changed:* rebuilt on Laravel 13 before writing any code.
 
-**2. `prohibited` to stop agents reassigning through `PATCH`.** The generated rule looked
-right and is subtly wrong: Laravel's `prohibited` passes when the value is `null`, so
-`{"assigned_agent_id": null}` would have unassigned a contact through the agent edit
-endpoint. *Changed:* `missing`, which rejects the key whatever its value. *Signal:* a
-test that sends `null` failed.
+**2. `prohibited` to stop agents reassigning through `PATCH`.** Laravel's `prohibited`
+passes when the value is `null`, so `{"assigned_agent_id": null}` would have unassigned a
+contact through the agent edit endpoint. *Changed:* `missing`, which rejects the key
+whatever its value. *Signal:* a test that sends `null` failed.
 
-**3. A hand-written "resilient cache" wrapper.** The first version of the Redis fallback
-was a custom class with try/catch around every cache call and a list of exception types.
-*Changed:* replaced with Laravel 13's built-in `failover` cache driver (Redis, then
-array; Redis, then MySQL for rate limiting), plus a short Redis timeout. Less code to
-defend, and it also covers the rate limiter, which the wrapper did not.
+**3. A hand-written "resilient cache" wrapper.** A custom class with try/catch around every
+cache call. *Changed:* Laravel 13's built-in `failover` driver plus a 0.5 s Redis timeout
+with no retries. Less code, and it also covers the rate limiter, which the wrapper did not.
 
-**4. An interaction timeline that merged pages into one cache entry.** "Load older"
-appended pages into a single RTK Query entry. After logging a new interaction, the
-refetch would have reused the *last* page's cursor and corrupted the list. *Changed:*
-one cached query per page, and the timeline resets to page one after a new interaction
-(keyset cursors computed before an insert can otherwise skip a row at the boundary).
-*Signal:* reasoning through what invalidation actually refetches, before any test.
+**4. An interaction timeline that merged pages into one cache entry.** After a new
+interaction the refetch would have reused the last page's cursor and corrupted the list.
+*Changed:* one cached query per page, reset to page one after an insert.
 
-**5. A CI job that could never have passed.** The generated GitLab job ran
-`docker-php-ext-install pdo_mysql` on `php:8.3-cli-alpine`, which has no compiler
-toolchain, and waited for MySQL in an unbounded loop. *Changed:* install `$PHPIZE_DEPS`
-first, bound the wait to about two minutes. *Signal:* I ran every job's exact script lines
-in its image locally before trusting the YAML.
+**5. A CI job that could never have passed.** `docker-php-ext-install` on an image without
+a compiler, an unbounded wait for MySQL, a `": "` in a script line that YAML parsed as a
+map, and a checksum tool Alpine does not ship. *Changed:* all fixed. *Signal:* every job's
+exact script lines were run in its image before trusting the YAML.
 
-**6. A test guard that silently did nothing.** The generated MSW setup used
-`onUnhandledRequest: 'error'`, which MSW v3 renamed to `onUnhandledFrame`. Tests passed,
-but an unexpected request would not have failed them. *Changed:* the correct option.
-*Signal:* the type checker flagged it.
+**6. A test guard that silently did nothing.** MSW v3 renamed `onUnhandledRequest` to
+`onUnhandledFrame`; with the old name an unexpected request would not have failed a test.
+*Signal:* the type checker.
 
-**7. Documentation that claimed more than the code.** An early ARCHITECTURE/DECISIONS
-draft said back-dated interactions required a queued recompute of
-`last_interaction_at`. With an append-only table and a conditional "only move forward"
-`UPDATE`, they do not, and the draft's queue use was justified by a problem that did not
-exist. *Changed:* the write path handles back-dating in one statement (tested), and the
-queue is used where it is genuinely needed: batched backfill and drift repair.
+**7. Documentation that claimed more than the code.** An early draft said back-dated
+interactions needed a queued recompute. With an append-only table and an "only move
+forward" `UPDATE`, they do not. *Changed:* one statement in the write path, tested.
 
-**8. Phone search that would have shipped a misleading test.** The generated test
-searched `054 558` against `+972-54-558-1234`. Digits-only normalisation cannot match a
-national prefix against a country code, so the test was wrong, not the code. *Changed:*
-the test now asserts what the code really guarantees (formatting-insensitive), and the
-country-code gap is listed honestly in the README's known limitations.
+**8. A phone search test that asserted the wrong thing.** It searched `054 558` against
+`+972-54-558-1234`, which digits-only normalisation cannot match. The test was wrong, not
+the code. *Changed:* the test asserts what is guaranteed; the country-code gap is listed in
+the README's limitations.
 
-**9. Feedback from the ChatGPT review.** See [section 5](#5-chatgpt-review).
+**9. Running the test suite wiped the demo database.** PHPUnit's `<env>` values do not
+override variables Docker already sets, and Laravel reads `$_SERVER`, so
+`docker compose exec app php artisan test` ran `RefreshDatabase` against the app database.
+*Changed:* forced values plus `<server>` entries in `phpunit.xml`, and a guard in
+`TestCase` that refuses any database whose name does not end in `_test`. *Signal:* the 600
+demo contacts disappeared after a test run. (ChatGPT flagged the same risk independently.)
+
+**10. A deadlock in the interaction write path.** Insert first, then update the contact:
+the foreign-key check takes a shared lock on the contact row and the update then needs an
+exclusive one, so two concurrent inserts for one contact deadlock each other. *Measured:*
+8 processes, 859 deadlocks in 1,200 inserts. *Changed:* lock the contact first: 0 in
+1,200. A multi-process test now fails (104 deadlocks) if the lock is removed.
+
+**11. A new test that polluted the running app's cache.** The first real-Redis test wrote
+into the same Redis database as the dev stack, which then served a stale agent directory
+and broke reassignment in the browser. *Changed:* tests use their own Redis databases and
+key prefix. Similarly, the concurrency test's committed rows leaked into later tests until
+it truncated after itself.
 
 ## 5. ChatGPT review
 
-The finished repository and the assessment brief were given to ChatGPT with a request
-to review it as a strict hiring manager would.
+ChatGPT (round 1) scored the submission **5.5/10** and was right about most of it. The
+points, grouped, with what was done.
 
-*(Filled in after the review: what it raised, what was accepted and changed, what was
-rejected and why.)*
+**Accepted and fixed**
+
+| Raised | Change |
+|---|---|
+| Test command can wipe the app database (P0) | Item 9 above |
+| An agent could add an interaction after losing access (P0) | Authorization re-checked on the locked contact row inside the write transaction |
+| A 409 could carry a record to someone who may no longer see it (P0) | Authorize before comparing versions: access lost is a 404, never a conflict |
+| Session expiry kept the previous user's cached contacts (P0) | Listener middleware resets the API cache and filters on any identity change |
+| Deadlock risk in the interaction transaction (P1) | Reproduced first, then item 10 |
+| A clean clone would fail PHPUnit (empty `Unit` suite) (P0) | Real unit tests for the cursor and phone normalisation |
+| Contact ids could be probed through validation errors (P1) | Authorization runs before validation on every write; one test covers every verb |
+| Reassign, archive and restore lacked a concurrency contract (P1) | All go through `ContactUpdater`; all bump `version`; reassignment requires it |
+| Idempotency compared only part of the request (P1) | A request fingerprint (author, type, note, exact timestamp or "server time") |
+| Dev ports exposed beyond localhost (P1) | Every published port bound to `127.0.0.1` |
+| Conflict UI could hide what it overwrote; its test could hide a lost field (P1) | Only changed fields are sent; the diff is against what the form opened with; the mock applies real PATCH bodies |
+| Typing during a save, timeouts shown as "not saved", failed logout, stale data under new arguments, silent agent-directory and CSRF failures (P1) | Inputs frozen while saving; unconfirmed saves lock the draft (Retry/Discard); honest logout; `currentData` and per-id remount; explicit error and retry states; checked CSRF refresh |
+| Keyset pages shift when an interaction moves a row (P1) | Kept keyset, documented the live-order behaviour, added Refresh, and a test that no row ever repeats |
+| Reconciliation batches larger than documented (P1) | Jobs carry the exact ids they update |
+| Absolute claims in the docs (P1) | Rewritten against measured plans, with the cases the indexes do not cover |
+| Cursor accepted semantically invalid values (P2) | Validated as a real datetime and positive id, bound to its sort |
+
+**Rejected or done differently, and why**
+
+| Suggestion | What I did instead |
+|---|---|
+| Move rate limiting to MySQL only, since Redis failover resets counters | Kept Redis with MySQL failover: throttling stays enforced, the one-window reset is documented, and a per-email cap limits it. A MySQL write per API request for rate limiting alone is not worth it for an internal tool |
+| Add a `(created_at, contact_id)` index for the nightly reconcile | Removed the nightly schedule instead: the write path is transactional, so the schedule only re-checked correct data. Reconcile is on demand |
+| Make the scheduler's lock distributed | Same: no scheduler |
+| Require a version on archive and restore | They bump the version (a stale form conflicts) but do not require one: they overwrite no field anyone edited |
+| Sign the cursors | Semantic validation is enough: a forged cursor can only page through rows the user may already see |
+| Blank the list while new results load | Previous rows stay visible, dimmed and inert, so the page does not jump |
+| Snapshot pagination | Documented trade-off plus Refresh (DECISIONS 1) |
+| "The 0.5 s Redis timeout is not present" | Not a code problem: `config/database.php` was missing from the review bundle |
+
+Round 2 (the corrected code, with the list above) is recorded below.

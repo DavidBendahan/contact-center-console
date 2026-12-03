@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Contact;
+use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
 /** The error contract the frontend branches on: same shape, stable codes, right headers. */
@@ -20,10 +21,20 @@ class ErrorEnvelopeTest extends TestCase
 
         $response = $this->putJson('/api/contacts')->assertStatus(405)->assertJsonPath('code', 'method_not_allowed');
         $this->assertNotEmpty($response->headers->get('Allow'), 'the Allow header must survive the envelope');
+        $response->assertJsonStructure(['message', 'code', 'request_id']);
+    }
 
-        foreach ([$response] as $r) {
-            $r->assertJsonStructure(['message', 'code', 'request_id']);
-        }
+    public function test_an_unexpected_exception_is_a_sanitised_500_with_a_request_id(): void
+    {
+        config(['app.debug' => false]);
+        Route::middleware('api')->get('/api/_test/boom', fn () => throw new \RuntimeException('SQLSTATE secret table detail'));
+
+        $response = $this->getJson('/api/_test/boom', ['X-Request-Id' => 'boom-request-1'])
+            ->assertStatus(500)
+            ->assertJsonPath('code', 'server_error')
+            ->assertJsonPath('request_id', 'boom-request-1');
+
+        $this->assertStringNotContainsString('SQLSTATE', $response->getContent() ?: '');
     }
 
     public function test_the_request_id_is_echoed_and_attached_to_errors(): void
