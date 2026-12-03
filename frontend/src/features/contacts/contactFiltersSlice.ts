@@ -68,6 +68,10 @@ const contactFiltersSlice = createSlice({
     previousPage(state) {
       if (state.cursorStack.length > 1) state.cursorStack.pop()
     },
+    /** Back to the first page with the same filters (after the order may have changed). */
+    filtersRefreshed(state) {
+      resetPaging(state)
+    },
     filtersReset() {
       return initialFilters
     },
@@ -82,6 +86,7 @@ export const {
   archivedToggled,
   nextPage,
   previousPage,
+  filtersRefreshed,
   filtersReset,
 } = contactFiltersSlice.actions
 

@@ -30,7 +30,7 @@ export const contactsApi = baseApi.injectEndpoints({
       ],
     }),
 
-    contactStats: build.query<StatusCounts, Omit<ContactListParams, 'sort' | 'direction' | 'cursor' | 'status'>>({
+    contactStats: build.query<StatusCounts, Pick<ContactListParams, 'agent_id' | 'archived'>>({
       query: (params) => `/api/contacts/stats${toQueryString(params)}`,
       transformResponse: (response: Envelope<StatusCounts>) => response.data,
       providesTags: ['ContactStats'],

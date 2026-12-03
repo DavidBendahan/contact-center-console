@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAppSelector } from '../../app/hooks'
+import { ErrorBanner } from '../../components/ErrorBanner'
 import { Spinner } from '../../components/Spinner'
+import { toAppError } from '../../api/errors'
 import { useMeQuery } from './authApi'
 import { selectAuthStatus } from './authSlice'
 
@@ -14,9 +16,16 @@ import { selectAuthStatus } from './authSlice'
 export function RequireAuth({ children }: { children: ReactNode }) {
   const status = useAppSelector(selectAuthStatus)
   const location = useLocation()
-  useMeQuery(undefined, { skip: status !== 'unknown' })
+  const { error, refetch } = useMeQuery(undefined, { skip: status !== 'unknown' && status !== 'unavailable' })
 
   if (status === 'unknown') return <Spinner label="Checking your session…" />
+  if (status === 'unavailable') {
+    return (
+      <main className="content">
+        <ErrorBanner error={toAppError(error)} onRetry={refetch} title="Could not check your session." />
+      </main>
+    )
+  }
   if (status === 'anonymous') return <Navigate to="/login" replace state={{ from: location.pathname }} />
   return <>{children}</>
 }

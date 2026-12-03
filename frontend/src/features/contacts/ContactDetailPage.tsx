@@ -18,7 +18,9 @@ export function ContactDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
   const isTeamLead = useAppSelector(selectIsTeamLead)
-  const { data: contact, error, isLoading, refetch } = useGetContactQuery(id, { skip: !Number.isInteger(id) })
+  // currentData, not data: never show (and never act on) a previous contact's record while
+  // this one loads, or after the server stopped letting this user see it.
+  const { currentData: contact, error, isLoading, isFetching, refetch } = useGetContactQuery(id, { skip: !Number.isInteger(id) })
   const [updateContact] = useUpdateContactMutation()
   const [archive, archiveState] = useArchiveContactMutation()
   const [restore, restoreState] = useRestoreContactMutation()
@@ -28,7 +30,7 @@ export function ContactDetailPage() {
   // keyset cursors for older pages were computed before the new row shifted the list.
   const [timelineKey, setTimelineKey] = useState(0)
 
-  if (isLoading) return <Spinner label="Loading contact…" />
+  if (isLoading || (isFetching && !contact)) return <Spinner label="Loading contact…" />
   if (error || !contact) {
     const appError = toAppError(error)
     return (

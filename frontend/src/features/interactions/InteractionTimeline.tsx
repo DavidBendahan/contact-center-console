@@ -42,9 +42,19 @@ interface PageProps {
 }
 
 function TimelinePage({ contactId, cursor, isLast, onLoadOlder }: PageProps) {
-  const { data, error, isLoading, isFetching, refetch } = useListInteractionsQuery({ contactId, cursor })
+  const { currentData: data, error, isLoading, isFetching, refetch } = useListInteractionsQuery({ contactId, cursor })
+  const appError = error ? toAppError(error) : null
+  // Lost access (reassigned, archived, signed out): hide the history, do not keep showing it.
+  const accessDenied = appError !== null && [401, 403, 404].includes(appError.status as number)
 
   if (isLoading) return <li><Spinner label="Loading interactions…" /></li>
+  if (accessDenied) {
+    return (
+      <li>
+        <ErrorBanner error={appError} title="Interaction history is no longer available." />
+      </li>
+    )
+  }
   if (error && !data) {
     return (
       <li>
@@ -58,6 +68,11 @@ function TimelinePage({ contactId, cursor, isLast, onLoadOlder }: PageProps) {
 
   return (
     <>
+      {appError && data && (
+        <li>
+          <ErrorBanner error={appError} onRetry={refetch} title="Showing the last loaded history; refreshing it failed." />
+        </li>
+      )}
       {cursor === null && items.length === 0 && (
         <li className="muted">No interactions yet.</li>
       )}

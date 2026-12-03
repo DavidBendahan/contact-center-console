@@ -6,7 +6,7 @@ import { Spinner } from '../../components/Spinner'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatDate, formatRelative } from '../../lib/format'
 import { ContactFilters } from './ContactFilters'
-import { nextPage, previousPage, selectListParams, selectPageNumber } from './contactFiltersSlice'
+import { filtersRefreshed, nextPage, previousPage, selectListParams, selectPageNumber } from './contactFiltersSlice'
 import { useContactStatsQuery, useListContactsQuery } from './contactsApi'
 
 export function ContactsListPage() {
@@ -15,20 +15,30 @@ export function ContactsListPage() {
   const params = useAppSelector(selectListParams)
   const pageNumber = useAppSelector(selectPageNumber)
 
-  const { data, error, isLoading, isFetching, refetch } = useListContactsQuery(params)
-  // The badge counts are secondary: if they fail, the list still works without them.
-  const { data: counts } = useContactStatsQuery({ search: params.search, agent_id: params.agent_id, archived: params.archived })
+  const { data, currentData, error, isLoading, isFetching, refetch } = useListContactsQuery(params)
+  // Badge counts are per scope and agent only (not per search term, which would make every
+  // keystroke its own uncacheable aggregation). If they fail, the list still works.
+  const { data: counts } = useContactStatsQuery({ agent_id: params.agent_id, archived: params.archived })
 
-  const contacts = data?.data ?? []
+  // While new filters load, the previous rows stay visible but dimmed and inert, so nothing
+  // from the old result can be opened by mistake.
+  const stale = currentData === undefined && data !== undefined
+  const contacts = (currentData ?? data)?.data ?? []
   const nextCursor = data?.meta.next_cursor ?? null
 
   return (
     <div className="stack">
       <div className="row-between">
         <h1>Contacts</h1>
-        <Link className="btn" to="/contacts/new">
-          New contact
-        </Link>
+        <div className="row">
+          {/* Keyset pages follow the live order (DECISIONS 1): refresh restarts from the top. */}
+          <button type="button" className="btn btn-secondary" disabled={isFetching} onClick={() => dispatch(filtersRefreshed())}>
+            Refresh
+          </button>
+          <Link className="btn" to="/contacts/new">
+            New contact
+          </Link>
+        </div>
       </div>
 
       <ContactFilters counts={counts} />
@@ -39,7 +49,7 @@ export function ContactsListPage() {
         <Spinner label="Loading contacts…" />
       ) : (
         !error && (
-          <div className={isFetching ? 'table-wrap is-refreshing' : 'table-wrap'} aria-busy={isFetching}>
+          <div className={isFetching ? 'table-wrap is-refreshing' : 'table-wrap'} aria-busy={isFetching} inert={stale ? true : undefined}>
             <table className="table">
               <thead>
                 <tr>
@@ -55,7 +65,7 @@ export function ContactsListPage() {
               </thead>
               <tbody>
                 {contacts.map((c) => (
-                  <tr key={c.id} className="clickable" onClick={() => navigate(`/contacts/${c.id}`)}>
+                  <tr key={c.id} className="clickable" onClick={() => !stale && navigate(`/contacts/${c.id}`)}>
                     <td>
                       <Link to={`/contacts/${c.id}`} onClick={(e) => e.stopPropagation()}>
                         {c.name}

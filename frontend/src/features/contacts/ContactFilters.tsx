@@ -25,7 +25,7 @@ export function ContactFilters({ counts }: { counts?: StatusCounts }) {
   const dispatch = useAppDispatch()
   const filters = useAppSelector(selectContactFilters)
   const isTeamLead = useAppSelector(selectIsTeamLead)
-  const { data: agents, isError: agentsFailed } = useListAgentsQuery(undefined, { skip: !isTeamLead })
+  const { data: agents, isError: agentsFailed, refetch: retryAgents } = useListAgentsQuery(undefined, { skip: !isTeamLead })
 
   // Local input state, debounced into Redux so typing does not fire a request per key.
   const [search, setSearch] = useState(filters.search)
@@ -89,6 +89,15 @@ export function ContactFilters({ counts }: { counts?: StatusCounts }) {
           </option>
         ))}
       </select>
+
+      {isTeamLead && agentsFailed && (
+        <span className="field-error">
+          Agent list unavailable.{' '}
+          <button type="button" className="btn-link" onClick={() => void retryAgents()}>
+            Retry
+          </button>
+        </span>
+      )}
 
       {isTeamLead && (
         <label className="checkbox">

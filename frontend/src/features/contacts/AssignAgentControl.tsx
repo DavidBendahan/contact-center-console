@@ -8,7 +8,7 @@ import { useAssignContactMutation } from './contactsApi'
 
 /** Team-lead only (the parent decides; the API enforces it regardless). */
 export function AssignAgentControl({ contact }: { contact: Contact }) {
-  const { data: agents, isLoading, error: agentsError } = useListAgentsQuery()
+  const { data: agents, isLoading, error: agentsError, refetch: retryAgents } = useListAgentsQuery()
   const [assign, { isLoading: saving, error, reset }] = useAssignContactMutation()
   const [pending, setPending] = useState<number | null | undefined>(undefined)
 
@@ -24,7 +24,7 @@ export function AssignAgentControl({ contact }: { contact: Contact }) {
     }
   }
 
-  if (agentsError) return <ErrorBanner error={toAppError(agentsError)} title="Could not load agents." />
+  if (agentsError) return <ErrorBanner error={toAppError(agentsError)} onRetry={retryAgents} title="Could not load agents." />
 
   return (
     <div className="stack-sm">

@@ -100,3 +100,7 @@ textarea { resize: vertical; }
 
 .login { min-height: 100vh; display: grid; place-items: center; }
 .login-card { width: 360px; display: flex; flex-direction: column; gap: 0.9rem; }
+
+.plain-fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.diff-overlap td { background: #fff1d6; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; }

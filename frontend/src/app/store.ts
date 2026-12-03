@@ -2,6 +2,7 @@ import { combineReducers, configureStore } from '@reduxjs/toolkit'
 import { baseApi } from '../api/baseApi'
 import authReducer from '../features/auth/authSlice'
 import contactFiltersReducer from '../features/contacts/contactFiltersSlice'
+import { orderingListener, sessionListener } from './sessionListener'
 
 const rootReducer = combineReducers({
   [baseApi.reducerPath]: baseApi.reducer, // server state (cached API responses)
@@ -16,7 +17,7 @@ export function makeStore(preloadedState?: Partial<RootState>) {
   return configureStore({
     reducer: rootReducer,
     preloadedState,
-    middleware: (getDefault) => getDefault().concat(baseApi.middleware),
+    middleware: (getDefault) => getDefault().prepend(sessionListener.middleware, orderingListener.middleware).concat(baseApi.middleware),
   })
 }
 

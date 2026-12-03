@@ -32,18 +32,22 @@ function useContactHandlers(onPatch: (body: Record<string, unknown>) => Response
 }
 
 describe('ContactDetailPage editing', () => {
-  it('shows what another agent changed on a 409 and only overwrites when the agent chooses to', async () => {
+  it("on a 409, shows what changed and saving again keeps the other agent's edit", async () => {
+    // A tiny server: applies each PATCH body to its record, with real optimistic locking.
+    let server_record: Contact = { ...base }
     const patches: Record<string, unknown>[] = []
-    const theirs = { ...base, company: 'Acme Global', version: 4 }
     useContactHandlers((body) => {
       patches.push(body)
-      if (body.version === 3) {
-        return HttpResponse.json(
-          { message: 'This contact was changed by someone else.', code: 'edit_conflict', current: theirs },
-          { status: 409 },
-        )
+      if (patches.length === 1) {
+        // Before our first save lands, another agent changes the company (version 3 -> 4).
+        server_record = { ...server_record, company: 'Acme Global', version: 4 }
       }
-      return HttpResponse.json({ data: { ...theirs, status: 'pending', version: 5 } })
+      if (body.version !== server_record.version) {
+        return HttpResponse.json({ message: 'Changed by someone else.', code: 'edit_conflict', current: server_record }, { status: 409 })
+      }
+      const { version: _v, ...fields } = body
+      server_record = { ...server_record, ...(fields as Partial<Contact>), version: server_record.version + 1 }
+      return HttpResponse.json({ data: server_record })
     })
     const user = userEvent.setup()
     renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
@@ -52,19 +56,25 @@ describe('ContactDetailPage editing', () => {
     await user.selectOptions(screen.getByLabelText('Status'), 'pending')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    // The conflict is explained, field by field, instead of a generic error.
+    // Only the field this agent changed is sent: never a stale copy of the whole form.
+    expect(patches[0]).toEqual({ status: 'pending', version: 3 })
+
+    // The conflict is explained field by field instead of a generic error.
     const warning = await screen.findByText('Someone else saved this contact while you were editing.')
     const banner = warning.closest('[role="alert"]') as HTMLElement
     expect(within(banner).getByText('Acme Global')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
 
     await user.click(within(banner).getByRole('button', { name: /Keep mine/ }))
+    // The form now shows their company and still carries my status change.
+    expect(screen.getByLabelText('Company')).toHaveValue('Acme Global')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    // The retry carries the server's current version: an explicit, informed overwrite.
     expect(await screen.findByRole('heading', { name: 'Dana Levi' })).toBeInTheDocument()
-    expect(patches.map((p) => p.version)).toEqual([3, 4])
-    expect(patches[1].status).toBe('pending')
+    expect(patches[1]).toEqual({ status: 'pending', version: 4 })
+    expect(server_record.company).toBe('Acme Global') // the other agent's edit survived
+    expect(server_record.status).toBe('pending') // and so did mine
+    expect(screen.getByText('Acme Global')).toBeInTheDocument()
   })
 
   it('shows a not-found message without a retry button for a contact the agent cannot see', async () => {

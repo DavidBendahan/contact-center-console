@@ -10,6 +10,9 @@ function readCookie(name: string): string | null {
 
 const rawBaseQuery = fetchBaseQuery({
   baseUrl: API_BASE,
+  // A request that hangs is treated like a failed one (and shown as "could not be confirmed"
+  // for writes) instead of leaving a spinner forever.
+  timeout: 15_000,
   // Sanctum SPA authentication: the session lives in an HttpOnly cookie, so no token is
   // ever readable by JavaScript. The XSRF-TOKEN cookie is mirrored into a header.
   credentials: 'include',
@@ -21,9 +24,21 @@ const rawBaseQuery = fetchBaseQuery({
   },
 })
 
-/** Fetch a fresh CSRF cookie. Needed before login, and after a 419. */
-export async function ensureCsrfCookie(): Promise<void> {
-  await fetch(`${API_BASE}/sanctum/csrf-cookie`, { credentials: 'include' })
+let csrfInFlight: Promise<void> | null = null
+
+/**
+ * Fetch a fresh CSRF cookie (before login, and after a 419). Concurrent callers share one
+ * request, and a failed refresh rejects instead of pretending to have worked.
+ */
+export function ensureCsrfCookie(): Promise<void> {
+  csrfInFlight ??= fetch(`${API_BASE}/sanctum/csrf-cookie`, { credentials: 'include' })
+    .then((response) => {
+      if (!response.ok) throw new Error(`CSRF refresh failed with ${response.status}`)
+    })
+    .finally(() => {
+      csrfInFlight = null
+    })
+  return csrfInFlight
 }
 
 /**
@@ -39,8 +54,12 @@ const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQu
   let result = await rawBaseQuery(args, api, extraOptions)
 
   if (result.error?.status === 419) {
-    await ensureCsrfCookie()
-    result = await rawBaseQuery(args, api, extraOptions)
+    try {
+      await ensureCsrfCookie()
+      result = await rawBaseQuery(args, api, extraOptions)
+    } catch {
+      // Keep the original 419: the UI shows "session expired, refresh" for it.
+    }
   }
 
   const url = typeof args === 'string' ? args : args.url
@@ -55,5 +74,9 @@ export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery: baseQueryWithSession,
   tagTypes: ['Contact', 'ContactList', 'ContactStats', 'Interactions', 'Agents', 'Me'],
+  // Revalidate what is on screen when the agent comes back to the tab or the network
+  // returns, so a page left open does not keep showing stale contacts indefinitely.
+  refetchOnFocus: true,
+  refetchOnReconnect: true,
   endpoints: () => ({}),
 })

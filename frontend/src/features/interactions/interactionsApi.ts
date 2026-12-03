@@ -1,3 +1,4 @@
+import type { FetchBaseQueryMeta } from '@reduxjs/toolkit/query'
 import { baseApi } from '../../api/baseApi'
 import type { Envelope, Interaction, InteractionInput, Paginated } from '../../api/types'
 
@@ -19,14 +20,18 @@ export const interactionsApi = baseApi.injectEndpoints({
       providesTags: (_result, _error, { contactId }) => [{ type: 'Interactions', id: contactId }],
     }),
 
-    createInteraction: build.mutation<Interaction, CreateInteractionArgs>({
+    /** `replayed` is true when the server answered a retry with the interaction it already had. */
+    createInteraction: build.mutation<Interaction & { replayed: boolean }, CreateInteractionArgs>({
       query: ({ contactId, idempotencyKey, ...body }) => ({
         url: `/api/contacts/${contactId}/interactions`,
         method: 'POST',
         body,
         headers: { 'Idempotency-Key': idempotencyKey },
       }),
-      transformResponse: (response: Envelope<Interaction>) => response.data,
+      transformResponse: (response: Envelope<Interaction>, meta: FetchBaseQueryMeta | undefined) => ({
+        ...response.data,
+        replayed: meta?.response?.status === 200,
+      }),
       invalidatesTags: (_result, error, { contactId }) =>
         error ? [] : [{ type: 'Interactions', id: contactId }, { type: 'Contact', id: contactId }, 'ContactList'],
     }),

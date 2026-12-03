@@ -11,11 +11,13 @@ import { sessionExpired } from './sessionEvents'
  * status:
  *  - 'unknown'        we have not asked the server yet (first paint)
  *  - 'authenticated'  /auth/me or /auth/login returned a user
- *  - 'anonymous'      no session, or it expired
+ *  - 'anonymous'      the server said there is no session (401), or it expired
+ *  - 'unavailable'    we could not get an answer (network or server error): NOT the same
+ *                     as signed out, so the app offers a retry instead of a login form
  */
 interface AuthState {
   user: User | null
-  status: 'unknown' | 'authenticated' | 'anonymous'
+  status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable'
 }
 
 const initialState: AuthState = { user: null, status: 'unknown' }
@@ -34,11 +36,14 @@ const authSlice = createSlice({
         state.user = payload
         state.status = 'authenticated'
       })
+      .addMatcher(authApi.endpoints.me.matchPending, (state) => {
+        if (state.status === 'unavailable') state.status = 'unknown'
+      })
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
         // A cancelled/condition-skipped request is not an answer from the server.
         if (action.meta.condition) return
         state.user = null
-        state.status = 'anonymous'
+        state.status = action.payload?.status === 401 ? 'anonymous' : 'unavailable'
       })
       .addMatcher(authApi.endpoints.login.matchFulfilled, (state, { payload }) => {
         state.user = payload
