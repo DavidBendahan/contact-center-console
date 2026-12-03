@@ -5,7 +5,7 @@
 | Tool | Used for |
 |---|---|
 | **Claude (Anthropic), as a coding agent** | Most of the implementation (Laravel and React), the tests, Docker and CI files, the first drafts of these documents, and running the verification: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
-| **ChatGPT (OpenAI)** | Independent review: five rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5) |
+| **ChatGPT (OpenAI)** | Independent review: six rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5) |
 | Framework documentation | Checking behaviour the AI was unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
 
 ## 2. How they were used
@@ -59,18 +59,13 @@ gets a clear 422 instead of a silent override; nginx answers in 3 s when PHP is 
 (the UI waited 15 s); and nginx's HTML error pages are shown as "server not reachable"
 instead of a generic error.
 
-Round 4 (each fix is guarded by a test that fails without it): an `/auth/me` answer sent
-before an identity check could end it; a write or its 419 retry could be saved under
-another user after a different sign-in in another tab (now refused by the server with
-409); an older load or a late mutation response could un-hide a revoked contact, and the
-list still showed it; a 201 with an unreadable body unlocked the interaction draft; a
-reassignment used the version current at confirm time, not the one shown. The timeline
-benchmark now measures the controller's exact statement, and all benchmark numbers come
-from one new run. Round 5 replaced those point fixes with one rule (DECISIONS 7): every request
-is stamped once with the user it acts for and an identity epoch; the server refuses reads
-and writes for a user who no longer owns the session, and the client drops any answer that
-outlives its identity. Revocation now uses the newest request number at the moment the 404
-arrives, and a later list can restore a contact that was reassigned back.
+Rounds 4 to 6 of the review found cross-tab and stale-response races in the frontend (an
+old answer ending an identity check, a write or retry landing under another user, a
+revoked contact reappearing). Fixing each interleaving separately kept missing the next
+one, so they were replaced by one rule (DECISIONS 7): a request belongs to the identity
+and epoch it started in, and its answer never leaves that identity's lifetime. Each fix
+has a test that fails without it. The timeline benchmark was also corrected to measure the
+controller's exact statement, and all benchmark numbers come from one new run.
 
 ## 5. Independent review (ChatGPT)
 
@@ -81,6 +76,7 @@ arrives, and a later list can restore a contact that was reassigned back.
 | 3 | 8.4/10 | Advance to interview; "make these final targeted corrections and stop" |
 | 4 | 8.3/10 | Advance to interview, not "approve as is": cross-tab and stale-response races in the frontend, and section 3 above still to be written |
 | 5 | 8.4/10 | Advance; asked to fix the invariant, not each interleaving: "a request belongs to one identity and one lifecycle" |
+| 6 | 8.8/10 | Advance "without hesitation"; five targeted items (CSRF-retry epoch, dropped sign-in/out, drafts on a failed check, reducer-level epoch check, two doc lines), then "freeze" |
 
 Almost every finding was accepted and fixed with a test. Suggestions rejected or changed,
 and why:

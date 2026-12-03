@@ -175,7 +175,7 @@ docker compose exec app php artisan test
 docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
 docker compose exec app ./vendor/bin/pint --test                         # code style
 
-# Frontend: 34 tests
+# Frontend: 38 tests
 docker compose exec frontend npm test            # Vitest (component tests with MSW)
 docker compose exec frontend npm run typecheck   # tsc
 docker compose exec frontend npm run lint        # oxlint

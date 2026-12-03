@@ -10,7 +10,7 @@ export const teamLeadUser: User = { id: 1, name: 'Tamar Levi', email: 'lead@exam
 
 /** Renders with a real store and router, starting signed in as `user`. */
 export function renderWithApp(ui: ReactElement, { user = agentUser, route = '/', path = '*' }: { user?: User; route?: string; path?: string } = {}) {
-  const store = makeStore({ auth: { user, status: 'authenticated' } } as Partial<RootState>)
+  const store = makeStore({ auth: { user, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
   const result = render(
     <Provider store={store}>
       <MemoryRouter initialEntries={[route]}>

@@ -23,4 +23,11 @@ describe('toAppError', () => {
 
     expect(error.status).toBe('UNKNOWN') // AddInteractionForm keeps the draft locked to its key
   })
+
+  it('reports a request that outlived its identity as "outcome unknown", with a clear message', () => {
+    const error = toAppError({ status: 'CUSTOM_ERROR', error: 'identity_changed', data: { code: 'identity_changed' } })
+
+    expect(error).toMatchObject({ status: 'UNKNOWN', code: 'identity_changed' })
+    expect(error.message).toMatch(/signed-in user changed/)
+  })
 })

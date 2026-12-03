@@ -8,6 +8,7 @@ import { identityCheckStarted } from '../features/auth/sessionEvents'
 import { contactsApi, upsertContactIfNewer } from '../features/contacts/contactsApi'
 import { attemptStarted, attemptUnconfirmed, draftEdited, draftsCleared } from '../features/interactions/interactionDraftsSlice'
 import { agentUser, teamLeadUser } from '../test/render'
+import authReducer from '../features/auth/authSlice'
 import type { Contact } from '../api/types'
 import { API, server } from '../test/server'
 
@@ -21,7 +22,7 @@ describe('session changes', () => {
           : HttpResponse.json({ data: [{ id: 1, name: 'Secret Customer' }], meta: { next_cursor: null, per_page: 25 } }),
       ),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     const params = { sort: 'created_at', direction: 'desc' } as const
 
     await store.dispatch(contactsApi.endpoints.listContacts.initiate(params))
@@ -42,7 +43,7 @@ describe('session changes', () => {
         HttpResponse.json({ data: [{ id: 1, name: 'Agent Only Customer' }], meta: { next_cursor: null, per_page: 25 } }),
       ),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     await store.dispatch(contactsApi.endpoints.listContacts.initiate({ sort: 'created_at', direction: 'desc' }))
     store.dispatch(draftEdited({ id: `${agentUser.id}:1`, note: 'agent draft' }))
     store.dispatch(attemptStarted({ id: `${agentUser.id}:1`, key: 'k1', attempt: 'a1' }))
@@ -58,11 +59,11 @@ describe('session changes', () => {
 
   it('a background /auth/me that fails for network reasons does not sign the user out', async () => {
     server.use(http.get(`${API}/api/auth/me`, () => HttpResponse.error()))
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     await store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
 
-    expect(store.getState().auth).toEqual({ user: agentUser, status: 'authenticated' })
+    expect(store.getState().auth).toEqual({ user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} })
   })
 })
 
@@ -78,7 +79,7 @@ describe('request robustness', () => {
   })
 
   it('an older contact version arriving late never replaces a newer one in the cache', async () => {
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     const contact = { id: 7, name: 'Dana Levi', version: 5 } as Contact
 
     await store.dispatch(upsertContactIfNewer(7, contact))
@@ -90,7 +91,7 @@ describe('request robustness', () => {
   })
 
   it('a late answer for a draft that was cleared (logout) is ignored and does not recreate it', () => {
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     const id = `${agentUser.id}:7`
     store.dispatch(draftEdited({ id, note: 'about to be sent' }))
     store.dispatch(attemptStarted({ id, key: 'k1', attempt: 'a1' }))
@@ -115,7 +116,7 @@ describe('request robustness', () => {
         return HttpResponse.json({ data: teamLeadUser })
       }),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     const seen: string[] = []
     store.subscribe(() => {
       const { status, user } = store.getState().auth
@@ -142,7 +143,7 @@ describe('request robustness', () => {
       }),
       http.get(`${API}/api/auth/me`, () => HttpResponse.json({ data: teamLeadUser })),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     await store.dispatch(contactsApi.endpoints.updateContact.initiate({ id: 7, status: 'pending', version: 3 }))
 
@@ -160,7 +161,7 @@ describe('request robustness', () => {
       }),
       http.patch(`${API}/api/contacts/7`, () => HttpResponse.json({ message: 'Not found.', code: 'not_found' }, { status: 404 })),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     const olderGet = store.dispatch(contactsApi.endpoints.getContact.initiate(7, { subscribe: false }))
     await store.dispatch(contactsApi.endpoints.updateContact.initiate({ id: 7, status: 'pending', version: 3 }))
@@ -189,7 +190,7 @@ describe('request robustness', () => {
         return HttpResponse.json({ data: userC }) // C: the final identity
       }),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
     const seen: string[] = []
     store.subscribe(() => {
       const { status, user } = store.getState().auth
@@ -217,7 +218,7 @@ describe('request robustness', () => {
       }),
       http.get(`${API}/api/auth/me`, () => HttpResponse.json({ data: teamLeadUser })),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     const list = store.dispatch(contactsApi.endpoints.listContacts.initiate({ sort: 'created_at', direction: 'desc' }, { subscribe: false }))
     await vi.waitFor(() => expect(release).not.toBeNull())
@@ -245,13 +246,12 @@ describe('request robustness', () => {
       }),
       http.get(`${API}/api/auth/me`, () => HttpResponse.json({ data: agentUser })),
     )
-    store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     const result = await store.dispatch(contactsApi.endpoints.getContact.initiate(7, { subscribe: false }))
 
-    expect(seenHeaders[0]).toBe(String(agentUser.id)) // reads say who they are for, too
-    expect(seenHeaders.every((h) => h === String(agentUser.id))).toBe(true)
-    expect(result.data).toBeUndefined() // not retried after the identity moved, nothing cached
+    expect(seenHeaders).toEqual([String(agentUser.id)]) // reads say who they are for, too
+    expect(result.data).toBeUndefined() // the identity moved during the CSRF refresh: no retry at all
     expect(JSON.stringify(store.getState().api.queries)).not.toContain('Someone else')
   })
 
@@ -272,7 +272,7 @@ describe('request robustness', () => {
         HttpResponse.json({ data: [{ id: 7, name: 'Dana', version: 4 }], meta: { next_cursor: null, per_page: 25 } }),
       ),
     )
-    const store = makeStore({ auth: { user: agentUser, status: 'authenticated' } } as Partial<RootState>)
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
 
     const patch = store.dispatch(contactsApi.endpoints.updateContact.initiate({ id: 7, status: 'pending', version: 3 }))
     await vi.waitFor(() => expect(releasePatch).not.toBeNull())
@@ -286,5 +286,69 @@ describe('request robustness', () => {
     // Reassigned back: a list sent after the 404 returns it, so it becomes reachable again.
     await store.dispatch(contactsApi.endpoints.listContacts.initiate({ sort: 'created_at', direction: 'desc' }, { subscribe: false }))
     expect(store.getState().contactAccess.revoked[7]).toBeUndefined()
+  })
+
+  it('a sign-out whose answer is dropped still ends in the real session state', async () => {
+    let release: (() => void) | null = null
+    let signedOut = false
+    server.use(
+      http.post(`${API}/api/auth/logout`, async () => {
+        await new Promise<void>((resolve) => (release = resolve))
+        signedOut = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.get(`${API}/api/auth/me`, () =>
+        signedOut ? HttpResponse.json({ message: 'You are not signed in.', code: 'unauthenticated' }, { status: 401 }) : HttpResponse.json({ data: agentUser }),
+      ),
+    )
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
+
+    const logout = store.dispatch(authApi.endpoints.logout.initiate())
+    await vi.waitFor(() => expect(release).not.toBeNull())
+    store.dispatch(identityCheckStarted()) // another tab, while the sign-out is in flight
+    await vi.waitFor(() => expect(store.getState().auth.status).toBe('authenticated')) // still signed in, so far
+    release!()
+    await logout
+
+    // The sign-out's answer belonged to an older epoch, but it did end the session on the
+    // server: the tab asks again instead of staying "signed in".
+    await vi.waitFor(() => expect(store.getState().auth.status).toBe('anonymous'))
+  })
+
+  it('a failed identity check keeps the user and their unconfirmed drafts until the server answers', async () => {
+    let fail = true
+    server.use(
+      http.get(`${API}/api/auth/me`, () =>
+        fail ? HttpResponse.json({ message: 'Server error.', code: 'server_error' }, { status: 500 }) : HttpResponse.json({ data: agentUser }),
+      ),
+    )
+    const store = makeStore({ auth: { user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} } } as Partial<RootState>)
+    const id = `${agentUser.id}:7`
+    store.dispatch(draftEdited({ id, note: 'committed, answer lost' }))
+    store.dispatch(attemptStarted({ id, key: 'key-1', attempt: 'a1' }))
+    store.dispatch(attemptUnconfirmed({ id, attempt: 'a1', message: 'lost' }))
+
+    store.dispatch(identityCheckStarted())
+    await vi.waitFor(() => expect(store.getState().auth.status).toBe('unavailable'))
+    expect(store.getState().auth.user?.id).toBe(agentUser.id) // not "signed out"
+    expect(JSON.stringify(store.getState().interactionDrafts)).toContain('key-1') // the key survives
+
+    fail = false
+    await store.dispatch(authApi.endpoints.me.initiate(undefined, { forceRefetch: true, subscribe: false }))
+    expect(store.getState().auth.status).toBe('authenticated')
+    expect(JSON.stringify(store.getState().interactionDrafts)).toContain('key-1')
+  })
+
+  it('an /auth/me answer that reaches the store after the epoch moved is ignored (reducer level)', () => {
+    const meta = (requestStatus: string) => ({
+      arg: { type: 'query', endpointName: 'me', originalArgs: undefined, queryCacheKey: 'me(undefined)' },
+      requestId: 'old', requestStatus, startedTimeStamp: 1, seq: 1,
+    })
+    let state = authReducer({ user: agentUser, status: 'authenticated', epoch: 0, meEpochs: {} }, { type: 'api/executeQuery/pending', meta: meta('pending') })
+    state = authReducer(state, identityCheckStarted()) // the boundary is crossed between check and dispatch
+    state = authReducer(state, { type: 'api/executeQuery/fulfilled', payload: teamLeadUser, meta: { ...meta('fulfilled'), fulfilledTimeStamp: 2 } })
+
+    expect(state.status).toBe('checking')
+    expect(state.user?.id).toBe(agentUser.id)
   })
 })

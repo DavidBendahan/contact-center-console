@@ -356,13 +356,19 @@ revalidation keeps the current session; a failed check started by an identity ch
 
 One rule ties the client together: **a request belongs to the identity it started for, and
 its answer never leaves that identity's lifetime.** Each request captures, once, the user
-the tab acts for and an identity epoch (`app/identityEpoch.ts`, moved at every sign-in,
-sign-out, expiry and identity check). Every request except "who am I" and sign-in sends
-that user as `X-Expected-User`, including a 419 retry; if the shared session cookie now
-belongs to someone else, the server refuses it with 409 `session_user_changed` (before
-route-model binding, so nothing about the contact leaks) and the tab re-checks who is
-signed in. An answer that arrives after the epoch moved is dropped before it reaches the
-cache or can end a session, and mutation follow-ups check the epoch they started in. The
+the tab acts for and an identity epoch (`auth.epoch`, moved in the same reducer step as
+every sign-in, sign-out, expiry, identity check and confirmed change of user or role).
+Every request except "who am I" and sign-in sends that user as `X-Expected-User`; the
+epoch is checked again after a CSRF refresh, so a 419 is never retried across a change.
+If the shared session cookie now belongs to someone else, the server refuses the request
+with 409 `session_user_changed` (before route-model binding, so nothing about the contact
+leaks) and the tab re-checks who is signed in. An answer that arrives after the epoch
+moved is dropped before it reaches the cache or can end a session; an `/auth/me` answer is
+also checked against its request's epoch inside the reducer that would accept it; mutation
+follow-ups check the epoch they started in. Dropping an answer does not undo what the
+server did: an interaction's draft therefore stays "unconfirmed" on its key, and a dropped
+sign-in or sign-out triggers a fresh identity check. A failed identity check keeps the
+previous user (screens hidden) so unconfirmed drafts survive until the server answers. The
 header is a safeguard against mixing identities by accident, not an access control.
 
 ---
@@ -425,7 +431,7 @@ invalidation), so when a refreshed page's `next_cursor` no longer matches the pa
 it, the later pages are dropped and rebuilt from the new cursor instead of leaving a
 silent gap; after a locally created interaction the timeline returns to page one.
 
-**Tests (22).** Retry with the same key after a committed-but-lost save; still locked
+**Tests (38 in total).** Retry with the same key after a committed-but-lost save; still locked
 after a following 429; a draft surviving its form unmounting, including while its save is
 still in flight; a late answer after logout not recreating a draft; protected screens
 hidden while another tab's identity change is verified; a role change clearing cached

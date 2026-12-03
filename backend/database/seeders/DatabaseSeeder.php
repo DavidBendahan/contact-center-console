@@ -87,15 +87,29 @@ class DatabaseSeeder extends Seeder
         }
 
         $types = ['phone', 'phone', 'email', 'sms', 'chat'];
+        // Notes written for their channel, so a timeline reads like a real one.
         $notes = [
-            'Called about invoice discrepancy, promised a callback tomorrow.',
-            'Customer asked to upgrade plan; sent pricing by email.',
-            'Left voicemail, no answer.',
-            'Resolved login issue after password reset.',
-            'Escalated billing dispute to finance.',
-            'Follow-up on delivery delay, new ETA shared.',
-            'Chat: asked how to export reports, sent docs link.',
-            'SMS reminder about scheduled installation.',
+            'phone' => [
+                'Called about an invoice discrepancy; promised a callback tomorrow.',
+                'Left a voicemail, no answer.',
+                'Walked the customer through a password reset; login works now.',
+                'Billing dispute: escalated to finance with the invoice number.',
+                'Confirmed the new delivery date by phone.',
+            ],
+            'email' => [
+                'Sent pricing for the upgraded plan.',
+                'Emailed the export guide after a question about reports.',
+                'Replied with the refund confirmation number.',
+            ],
+            'sms' => [
+                'SMS reminder about tomorrow\'s installation window.',
+                'Texted the courier tracking link.',
+            ],
+            'chat' => [
+                'Chat: asked how to export reports; shared the docs link.',
+                'Chat: reported a delivery delay; shared the new ETA.',
+                'Chat: asked to change the billing address; updated.',
+            ],
         ];
 
         $contactRows = DB::table('contacts')->select('id', 'assigned_agent_id', 'created_at')->get();
@@ -108,11 +122,12 @@ class DatabaseSeeder extends Seeder
             $count = $faker->numberBetween(1, 22);
             for ($j = 0; $j < $count; $j++) {
                 $at = $faker->dateTimeBetween($contact->created_at, $now);
+                $type = $faker->randomElement($types);
                 $batch[] = [
                     'contact_id' => $contact->id,
-                    'type' => $faker->randomElement($types),
+                    'type' => $type,
                     'occurred_at' => $at,
-                    'note' => $faker->randomElement($notes),
+                    'note' => $faker->randomElement($notes[$type]),
                     'created_by' => $contact->assigned_agent_id ?? $faker->randomElement($agentIds),
                     'created_at' => $at,
                     'updated_at' => $at,

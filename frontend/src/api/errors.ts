@@ -39,6 +39,17 @@ export function toAppError(error: FetchBaseQueryError | SerializedError | undefi
       }
     }
 
+    // A request that outlived its identity (baseApi): its outcome is unknown to this tab.
+    // 'UNKNOWN' keeps an interaction draft on its key, so a retry cannot duplicate it.
+    if (error.status === 'CUSTOM_ERROR' && error.error === 'identity_changed') {
+      return {
+        status: 'UNKNOWN',
+        code: 'identity_changed',
+        message: 'The signed-in user changed while this was being sent. Check before trying again.',
+        fieldErrors: {},
+      }
+    }
+
     // A success status with an unreadable body (cut off by a proxy or a dropped connection):
     // the write may well have happened. 'UNKNOWN' keeps a retry on the same idempotency key.
     if (error.status === 'PARSING_ERROR' && error.originalStatus >= 200 && error.originalStatus < 300) {

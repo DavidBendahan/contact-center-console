@@ -1,6 +1,5 @@
 import { baseApi } from '../../api/baseApi'
 import { lostAccess } from '../../api/errors'
-import { currentIdentityEpoch } from '../../app/identityEpoch'
 import type { AppDispatch, RootState } from '../../app/store'
 import type {
   Contact,
@@ -65,8 +64,8 @@ export const contactsApi = baseApi.injectEndpoints({
       // must be what the next save sends, without waiting for a refetch. On a 409 the body
       // carries the record as it is now, so the cache learns it too ("Discard mine" then
       // shows the same record the page shows).
-      async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
-        const epoch = currentIdentityEpoch() // the identity this mutation was started for
+      async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
+        const epoch = (getState() as RootState).auth.epoch // the identity this mutation was started for
         try {
           const { data } = await queryFulfilled
           dispatch(upsertContactIfNewer(id, data, epoch))
@@ -95,8 +94,8 @@ export const contactsApi = baseApi.injectEndpoints({
     assignContact: build.mutation<Contact, { id: number; agent_id: number | null; version: number }>({
       query: ({ id, agent_id, version }) => ({ url: `/api/contacts/${id}/assignment`, method: 'PUT', body: { agent_id, version } }),
       transformResponse: (response: Envelope<Contact>) => response.data,
-      async onQueryStarted({ id }, { dispatch, queryFulfilled }) {
-        const epoch = currentIdentityEpoch() // the identity this mutation was started for
+      async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
+        const epoch = (getState() as RootState).auth.epoch // the identity this mutation was started for
         try {
           const { data } = await queryFulfilled
           dispatch(upsertContactIfNewer(id, data, epoch))
@@ -131,9 +130,9 @@ export const {
  * count as the server re-authorizing a revoked contact. It is skipped when the contact is
  * revoked, or when the identity epoch moved since the mutation started (`epoch`).
  */
-export function upsertContactIfNewer(id: number, contact: Contact, epoch: number = currentIdentityEpoch()) {
+export function upsertContactIfNewer(id: number, contact: Contact, epoch?: number) {
   return (dispatch: AppDispatch, getState: () => RootState) => {
-    if (epoch !== currentIdentityEpoch()) return
+    if (epoch !== undefined && epoch !== getState().auth.epoch) return
     if (getState().contactAccess.revoked[id] !== undefined) return
     const cached = contactsApi.endpoints.getContact.select(id)(getState()).data
     if (cached && cached.version > contact.version) return

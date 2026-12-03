@@ -20,17 +20,28 @@ import { identityCheckStarted, sessionExpired } from './sessionEvents'
 interface AuthState {
   user: User | null
   status: 'unknown' | 'authenticated' | 'anonymous' | 'unavailable' | 'checking'
+  /**
+   * The identity epoch: moves at every identity boundary (sign-in, sign-out, expiry, an
+   * identity check, a confirmed change of user or role), in the SAME reducer step as the
+   * change itself. A request belongs to the epoch it started in: baseApi stamps it, drops
+   * its answer if the epoch moved, and an /auth/me answer is accepted below only if it
+   * belongs to the current epoch.
+   */
+  epoch: number
+  /** /auth/me request id -> the epoch it started in. */
+  meEpochs: Record<string, number>
 }
 
-const initialState: AuthState = { user: null, status: 'unknown' }
+const initialState: AuthState = { user: null, status: 'unknown', epoch: 0, meEpochs: {} }
 
-/**
- * An /auth/me request that outlived an identity boundary: baseApi replaced its answer with
- * this error (app/identityEpoch.ts). It says nothing about who is signed in now; the
- * identity check sends a fresh request.
- */
-const outlivedItsIdentity = (payload: unknown) =>
-  typeof payload === 'object' && payload !== null && 'error' in payload && payload.error === 'identity_changed'
+const identityOf = (user: User | null) => (user ? `${user.id}:${user.role}` : null)
+
+/** True when this /auth/me answer started in an earlier epoch: it says nothing about now. */
+const outdated = (state: AuthState, requestId: string) => {
+  const started = state.meEpochs[requestId]
+  delete state.meEpochs[requestId]
+  return started !== undefined && started !== state.epoch
+}
 
 const authSlice = createSlice({
   name: 'auth',
@@ -41,38 +52,48 @@ const authSlice = createSlice({
       .addCase(sessionExpired, (state) => {
         state.user = null
         state.status = 'anonymous'
+        state.epoch += 1
       })
       .addCase(identityCheckStarted, (state) => {
         if (state.status === 'authenticated') state.status = 'checking'
+        state.epoch += 1
       })
-      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload }) => {
+      .addMatcher(authApi.endpoints.me.matchPending, (state, { meta }) => {
+        state.meEpochs[meta.requestId] = state.epoch
+        if (state.status === 'unavailable') state.status = 'unknown'
+      })
+      .addMatcher(authApi.endpoints.me.matchFulfilled, (state, { payload, meta }) => {
+        if (outdated(state, meta.requestId)) return
+        if (identityOf(state.user) !== identityOf(payload)) state.epoch += 1
         state.user = payload
         state.status = 'authenticated'
       })
-      .addMatcher(authApi.endpoints.me.matchPending, (state) => {
-        if (state.status === 'unavailable') state.status = 'unknown'
-      })
       .addMatcher(authApi.endpoints.me.matchRejected, (state, action) => {
         // A cancelled, aborted or condition-skipped request is not an answer from the server,
-        // and neither is one that outlived an identity boundary.
-        if (action.meta.condition || action.meta.aborted || outlivedItsIdentity(action.payload)) return
+        // and neither is one from an earlier epoch.
+        if (outdated(state, action.meta.requestId) || action.meta.condition || action.meta.aborted) return
         if (action.payload?.status === 401) {
+          if (state.user !== null) state.epoch += 1
           state.user = null
           state.status = 'anonymous'
         } else if (state.status !== 'authenticated') {
-          // A background revalidation (focus, another tab) that fails for network reasons
-          // keeps the current session; only a first check that fails shows "unavailable".
-          state.user = null
+          // No answer (network or server error). A first check shows "could not check your
+          // session". During an identity check the screens stay hidden, but the previous
+          // user is KEPT: nothing confirmed a change, so their unconfirmed drafts (and the
+          // idempotency keys that protect them) must survive until the server says who it is.
           state.status = 'unavailable'
         }
+        // A failed focus or reconnect revalidation keeps the current session.
       })
       .addMatcher(authApi.endpoints.login.matchFulfilled, (state, { payload }) => {
         state.user = payload
         state.status = 'authenticated'
+        state.epoch += 1
       })
       .addMatcher(authApi.endpoints.logout.matchFulfilled, (state) => {
         state.user = null
         state.status = 'anonymous'
+        state.epoch += 1
       })
   },
 })
@@ -81,4 +102,5 @@ export default authSlice.reducer
 
 export const selectCurrentUser = (state: RootState) => state.auth.user
 export const selectAuthStatus = (state: RootState) => state.auth.status
+export const selectIdentityEpoch = (state: RootState) => state.auth.epoch
 export const selectIsTeamLead = (state: RootState) => state.auth.user?.role === 'team_lead'

@@ -1,6 +1,5 @@
 import { createApi, fetchBaseQuery, type BaseQueryFn, type FetchArgs, type FetchBaseQueryError } from '@reduxjs/toolkit/query/react'
 import { identityCheckStarted, sessionExpired } from '../features/auth/sessionEvents'
-import { currentIdentityEpoch } from '../app/identityEpoch'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? ''
 
@@ -61,17 +60,28 @@ export const IDENTITY_CHANGED_ERROR: FetchBaseQueryError = {
   data: { code: 'identity_changed', message: 'The signed-in user changed while this was loading. Nothing from it was kept.' },
 }
 
+/**
+ * The answer to a request whose identity epoch has passed. Sign-in and sign-out change the
+ * session on the server even when their answer is dropped, so after one of those the tab
+ * asks the server who is signed in now instead of guessing.
+ */
+function outlived(api: { endpoint: string; dispatch: (action: unknown) => unknown }) {
+  if (api.endpoint === 'login' || api.endpoint === 'logout') api.dispatch(identityCheckStarted())
+  return { error: IDENTITY_CHANGED_ERROR }
+}
+
 const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (
   args,
   api,
   extraOptions,
 ) => {
-  // A request belongs to the identity and epoch it started in (app/identityEpoch.ts). Both
+  // A request belongs to the identity and epoch it started in (authSlice `epoch`). Both
   // are captured ONCE here, so a 419 retry still acts for the original user, and every
   // request (reads too) tells the server who that is: if the shared session cookie now
   // belongs to someone else, the server answers 409 session_user_changed instead of
   // serving or changing another person's data (EnsureExpectedUser).
-  const epoch = currentIdentityEpoch()
+  const epochNow = () => (api.getState() as { auth?: { epoch: number } }).auth?.epoch ?? 0
+  const epoch = epochNow()
   const fetchArgs: FetchArgs = typeof args === 'string' ? { url: args } : args
   const userId = (api.getState() as { auth?: { user: { id: number } | null } }).auth?.user?.id
   const headers = new Headers(fetchArgs.headers as HeadersInit | undefined)
@@ -82,9 +92,10 @@ const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQu
 
   let result = await rawBaseQuery(stamped, api, extraOptions)
 
-  if (result.error?.status === 419 && currentIdentityEpoch() === epoch) {
+  if (result.error?.status === 419 && epochNow() === epoch) {
     try {
       await ensureCsrfCookie()
+      if (epochNow() !== epoch) return outlived(api)
       result = await rawBaseQuery(stamped, api, extraOptions)
     } catch {
       // Keep the original 419: the UI shows "session expired, refresh" for it.
@@ -93,9 +104,7 @@ const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQu
 
   // The identity moved while this request was out: its answer (data, a 401, anything) says
   // nothing about the current user, so it must not reach the cache or end a session.
-  if (currentIdentityEpoch() !== epoch) {
-    return { error: IDENTITY_CHANGED_ERROR }
-  }
+  if (epochNow() !== epoch) return outlived(api)
 
   const url = fetchArgs.url
   const errorCode = (result.error?.data as { code?: string } | undefined)?.code
