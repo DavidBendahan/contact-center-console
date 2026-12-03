@@ -1,0 +1,72 @@
+import type { FetchBaseQueryError } from '@reduxjs/toolkit/query'
+import type { SerializedError } from '@reduxjs/toolkit'
+import type { ApiErrorBody } from './types'
+
+/**
+ * One normalised error shape for the whole UI. Components never inspect raw fetch
+ * errors, so "the network is down", "you are not allowed" and "the server broke"
+ * are all handled the same way and rendered by the same component.
+ */
+export interface AppError {
+  status: number | 'NETWORK' | 'UNKNOWN'
+  code: string
+  message: string
+  fieldErrors: Record<string, string[]>
+  requestId?: string
+  body?: ApiErrorBody
+}
+
+function isFetchBaseQueryError(error: unknown): error is FetchBaseQueryError {
+  return typeof error === 'object' && error !== null && 'status' in error
+}
+
+function isApiErrorBody(data: unknown): data is ApiErrorBody {
+  return typeof data === 'object' && data !== null && 'message' in data
+}
+
+export function toAppError(error: FetchBaseQueryError | SerializedError | undefined | unknown): AppError {
+  if (!error) {
+    return { status: 'UNKNOWN', code: 'unknown', message: 'Something went wrong.', fieldErrors: {} }
+  }
+
+  if (isFetchBaseQueryError(error)) {
+    if (error.status === 'FETCH_ERROR' || error.status === 'TIMEOUT_ERROR') {
+      return {
+        status: 'NETWORK',
+        code: 'network_error',
+        message: 'Cannot reach the server. Check your connection and try again.',
+        fieldErrors: {},
+      }
+    }
+
+    if (typeof error.status === 'number') {
+      const body = isApiErrorBody(error.data) ? error.data : undefined
+      return {
+        status: error.status,
+        code: body?.code ?? `http_${error.status}`,
+        message: body?.message ?? defaultMessage(error.status),
+        fieldErrors: body?.errors ?? {},
+        requestId: body?.request_id,
+        body,
+      }
+    }
+  }
+
+  const message =
+    typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : 'Something went wrong.'
+
+  return { status: 'UNKNOWN', code: 'unknown', message, fieldErrors: {} }
+}
+
+function defaultMessage(status: number): string {
+  if (status === 401) return 'Your session has expired. Please sign in again.'
+  if (status === 403) return 'You do not have permission to do that.'
+  if (status === 404) return 'That record was not found, or you no longer have access to it.'
+  if (status === 409) return 'This record was changed by someone else.'
+  if (status === 419) return 'Your session expired. Please refresh and try again.'
+  if (status === 429) return 'Too many attempts. Please wait a moment and try again.'
+  if (status >= 500) return 'The server had a problem. Please try again.'
+  return 'The request could not be completed.'
+}
