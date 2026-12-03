@@ -1,0 +1,157 @@
+# Contact Center: CI pipeline
+#
+#   install  ->  quality  ->  test  ->  build
+#
+# Failure behaviour: every job is required (no allow_failure). Jobs declare `needs`, so a
+# failed install stops everything downstream, while backend and frontend run in parallel
+# and fail independently. A newer push to the same branch cancels the older pipeline
+# (interruptible). Jobs are retried only on runner/infrastructure failures, never on a
+# test failure, so a flaky test shows up as red instead of being retried into green.
+#
+# Secrets: none are stored in this file or the repository. APP_KEY is generated per job,
+# the MySQL credentials below belong to a throwaway service container that only exists
+# for the length of one job. Anything real (registry or deploy credentials) belongs in
+# masked + protected CI/CD variables in the project settings.
+
+stages:
+  - install
+  - quality
+  - test
+  - build
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+default:
+  interruptible: true
+  retry:
+    max: 2
+    when: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure]
+
+variables:
+  COMPOSER_CACHE_DIR: "$CI_PROJECT_DIR/.cache/composer"
+  npm_config_cache: "$CI_PROJECT_DIR/.cache/npm"
+
+# --------------------------------------------------------------------------- backend
+.backend:
+  image: php:8.3-cli-alpine
+  before_script:
+    # pdo_mysql is compiled from the PHP source bundled in the image, which needs phpize's toolchain.
+    - apk add --no-cache git unzip $PHPIZE_DEPS > /dev/null
+    - docker-php-ext-install pdo_mysql > /dev/null
+    - curl -fsSL https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --quiet
+    - cd backend
+
+backend:install:
+  extends: .backend
+  stage: install
+  script:
+    - composer install --no-interaction --prefer-dist --no-progress
+  cache:
+    key:
+      files: [backend/composer.lock]
+      prefix: composer
+    paths: [.cache/composer]
+  artifacts:
+    paths: [backend/vendor]
+    expire_in: 2 hours
+
+backend:lint:
+  extends: .backend
+  stage: quality
+  needs: [backend:install]
+  script:
+    - ./vendor/bin/pint --test
+
+backend:phpstan:
+  extends: .backend
+  stage: quality
+  needs: [backend:install]
+  script:
+    - cp .env.example .env && php artisan key:generate --force
+    - ./vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+
+backend:test:
+  extends: .backend
+  stage: test
+  needs: [backend:install]
+  # Tests run against real MySQL: the enum columns, unique-constraint race handling and
+  # query dialect have to be the ones production uses, which SQLite would not prove.
+  services:
+    - name: mysql:8.4
+      alias: mysql
+  variables:
+    MYSQL_DATABASE: contact_center_test
+    MYSQL_USER: app
+    MYSQL_PASSWORD: secret
+    MYSQL_ROOT_PASSWORD: root
+    DB_HOST: mysql
+    DB_USERNAME: app
+    DB_PASSWORD: secret
+  script:
+    - cp .env.example .env && php artisan key:generate --force
+    # Bounded wait: a MySQL service that never comes up fails the job in ~2 minutes, not at the job timeout.
+    - for i in $(seq 1 60); do php -r 'new PDO("mysql:host=mysql;port=3306", "app", "secret");' 2>/dev/null && break; [ "$i" = 60 ] && exit 1; sleep 2; done
+    - php artisan test --log-junit junit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: backend/junit.xml
+
+# -------------------------------------------------------------------------- frontend
+.frontend:
+  image: node:22-alpine
+  before_script:
+    - cd frontend
+
+frontend:install:
+  extends: .frontend
+  stage: install
+  script:
+    - npm ci --no-audit --no-fund
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+      prefix: npm
+    paths: [.cache/npm]
+  artifacts:
+    paths: [frontend/node_modules]
+    expire_in: 2 hours
+
+frontend:typecheck:
+  extends: .frontend
+  stage: quality
+  needs: [frontend:install]
+  script:
+    - npm run typecheck
+
+frontend:lint:
+  extends: .frontend
+  stage: quality
+  needs: [frontend:install]
+  script:
+    - npm run lint
+
+frontend:test:
+  extends: .frontend
+  stage: test
+  needs: [frontend:install]
+  script:
+    - npx vitest run --reporter=default --reporter=junit --outputFile=junit.xml
+  artifacts:
+    when: always
+    reports:
+      junit: frontend/junit.xml
+
+frontend:build:
+  extends: .frontend
+  stage: build
+  needs: [frontend:install, frontend:typecheck, frontend:test]
+  script:
+    - npm run build
+  artifacts:
+    paths: [frontend/dist]
+    expire_in: 1 week

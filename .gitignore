@@ -1,0 +1,18 @@
+# Dependencies and build output
+backend/vendor/
+frontend/node_modules/
+frontend/dist/
+.cache/
+
+# Local environment (never commit secrets)
+backend/.env
+backend/.env.backup
+backend/.phpunit.result.cache
+backend/storage/phpstan/
+backend/storage/.bootstrapped
+**/junit.xml
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

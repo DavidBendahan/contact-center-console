@@ -1,0 +1,108 @@
+# Local development environment. One command:  docker compose up --build
+#
+#   Frontend (Vite, hot reload) ... http://localhost:5173   <- open this
+#   API (nginx -> php-fpm) ........ http://localhost:8080
+#   MySQL ......................... localhost:3307  (app / secret)
+#   Redis ......................... localhost:6380
+#
+# Host ports avoid the defaults (3306/6379) so a locally installed MySQL or Redis does
+# not stop the stack from starting.
+
+x-php: &php
+  build:
+    context: .
+    dockerfile: docker/php/Dockerfile
+  image: contact-center-php
+  volumes:
+    - ./backend:/var/www/html
+  environment: &php-env
+    DB_HOST: mysql
+    DB_PORT: 3306
+    DB_DATABASE: contact_center
+    DB_USERNAME: app
+    DB_PASSWORD: secret
+    REDIS_HOST: redis
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  app:
+    <<: *php
+    environment:
+      <<: *php-env
+      RUN_MIGRATIONS: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f storage/.bootstrapped"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+
+  worker:
+    <<: *php
+    command: ["php", "artisan", "queue:work", "redis", "--tries=3", "--backoff=5", "--max-time=3600"]
+    restart: unless-stopped
+
+  scheduler:
+    <<: *php
+    command: ["php", "artisan", "schedule:work"]
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./backend:/var/www/html:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm ci --no-audit --no-fund && npm run dev -- --host 0.0.0.0"]
+    environment:
+      VITE_PROXY_TARGET: http://nginx
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - nginx
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: contact_center
+      MYSQL_USER: app
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uapp", "-psecret"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  mysql_data:
+  frontend_node_modules:
