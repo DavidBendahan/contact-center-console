@@ -8,16 +8,27 @@ import { startIdentitySync } from './app/identitySync'
 import { makeStore } from './app/store'
 import './index.css'
 
-const store = makeStore()
-setupListeners(store.dispatch) // enables refetchOnFocus / refetchOnReconnect
-startIdentitySync(store) // other tabs logging in or out
+const isDemo = import.meta.env.VITE_DEMO === '1'
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Provider store={store}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
-    </Provider>
-  </StrictMode>,
-)
+async function boot() {
+  // Demo builds (static hosting, no server): answer the API inside the browser.
+  const DemoPanel = isDemo ? (await import('./demo/DemoPanel')).DemoPanel : null
+  if (isDemo) await (await import('./demo/start')).startDemo()
+
+  const store = makeStore()
+  setupListeners(store.dispatch) // enables refetchOnFocus / refetchOnReconnect
+  startIdentitySync(store) // other tabs logging in or out
+
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Provider store={store}>
+        <BrowserRouter>
+          <App />
+          {DemoPanel && <DemoPanel />}
+        </BrowserRouter>
+      </Provider>
+    </StrictMode>,
+  )
+}
+
+void boot()

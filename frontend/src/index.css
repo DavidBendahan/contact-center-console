@@ -302,3 +302,21 @@ input[aria-invalid='true'] { border-color: var(--danger); }
   .filters { padding: 14px 16px; }
   .pager { padding: 12px 16px; }
 }
+
+/* Demo builds only */
+.rot45 { transform: rotate(45deg); }
+.demo-pill { position: fixed; right: 18px; bottom: 18px; z-index: 50; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid rgba(226, 193, 126, 0.5); background: var(--night); color: #fff; font: 600 13px Inter, sans-serif; cursor: pointer; box-shadow: 0 16px 36px -14px rgba(11, 16, 32, 0.6); }
+.demo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 4px rgba(226, 193, 126, 0.2); }
+.demo-panel { position: fixed; right: 18px; bottom: 18px; z-index: 50; width: min(360px, calc(100vw - 36px)); background: var(--night); color: #fff; border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 30px 60px -20px rgba(11, 16, 32, 0.7); font-size: 13.5px; }
+.demo-panel p { margin: 0; color: var(--night-text); line-height: 1.5; }
+.demo-panel .small { color: var(--night-text); }
+.demo-panel .btn-link { color: var(--gold); align-self: flex-start; }
+.demo-close { width: 36px; height: 36px; border-radius: 10px; border: 1px solid #2a3156; background: transparent; color: var(--night-text); display: grid; place-items: center; cursor: pointer; }
+.demo-accounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.demo-accounts > div { background: var(--night-2); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.demo-accounts > div:last-child { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+.demo-role { font-size: 11.5px; color: var(--night-muted); }
+.demo-accounts code { font-size: 12.5px; color: var(--gold); overflow-wrap: anywhere; }
+.demo-notice { color: var(--gold) !important; }
+.demo-accounts-login { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+.demo-accounts-login .row .btn { flex: 1 1 140px; min-height: 44px; font-size: 13px; }
