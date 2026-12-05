@@ -18,9 +18,10 @@ export function DemoPanel() {
   if (pathname === '/login') return null
   if (!open) {
     return (
-      <button type="button" className="demo-pill" onClick={() => setOpen(true)}>
+      <button type="button" className="demo-pill" onClick={() => setOpen(true)} aria-label="Live demo guide">
         <span className="demo-dot" aria-hidden="true" />
-        Live demo guide
+        <span className="demo-pill-long">Live demo guide</span>
+        <span className="demo-pill-short" aria-hidden="true">Demo</span>
       </button>
     )
   }

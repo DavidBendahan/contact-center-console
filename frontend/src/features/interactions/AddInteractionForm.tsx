@@ -100,7 +100,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
 
   return (
     <form className="card stack-sm" onSubmit={onSubmit} aria-label="Add interaction">
-      <h3>Log an interaction</h3>
+      <h2>Log an interaction</h2>
 
       {draft.uncertain && (
         <div className="banner banner-warning" role="alert">
@@ -125,7 +125,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         <ErrorBanner error={appError ?? { status: 'UNKNOWN', code: 'unknown', message: draft.lastError, fieldErrors: {} }} title="Not saved." />
       )}
 
-      <div className="segmented" role="radiogroup" aria-label="Interaction type">
+      <div className="type-track" role="radiogroup" aria-label="Interaction type">
         {INTERACTION_TYPES.map((t) => (
           <button
             key={t}

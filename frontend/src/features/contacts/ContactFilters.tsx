@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ContactSort, SortDirection } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { Icon } from '../../components/Icon'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
+import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery'
 import { selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
 import {
@@ -25,12 +26,24 @@ export function ContactFilters() {
   const dispatch = useAppDispatch()
   const filters = useAppSelector(selectContactFilters)
   const isTeamLead = useAppSelector(selectIsTeamLead)
+  const isPhone = useMediaQuery(PHONE_QUERY)
   const { data: agents, isError: agentsFailed, refetch: retryAgents } = useListAgentsQuery(undefined, { skip: !isTeamLead })
 
   // Local input state, debounced into Redux so typing does not fire a request per key.
   const [search, setSearch] = useState(filters.search)
+  // "Clear filters" empties the search from outside: follow it.
+  const [lastSeen, setLastSeen] = useState(filters.search)
+  if (filters.search !== lastSeen) {
+    setLastSeen(filters.search)
+    if (filters.search === '') setSearch('')
+  }
   const debouncedSearch = useDebouncedValue(search)
+  // Dispatch only when the typed value settles on something new, so an outside reset is not
+  // undone by the previous debounced value.
+  const settled = useRef(debouncedSearch)
   useEffect(() => {
+    if (debouncedSearch === settled.current) return
+    settled.current = debouncedSearch
     if (debouncedSearch !== filters.search) dispatch(searchChanged(debouncedSearch))
   }, [debouncedSearch, filters.search, dispatch])
 
@@ -39,13 +52,15 @@ export function ContactFilters() {
       <label className="searchbox">
         <Icon name="search" size={18} />
         <input
+          id="contact-search"
           type="search"
-          placeholder="Search by name, email, phone or company"
+          placeholder={isPhone ? 'Search contacts' : 'Search by name, email, phone or company'}
           aria-label="Search contacts"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           maxLength={100}
         />
+        {!isPhone && search === '' && <kbd title="Press / to search">/</kbd>}
       </label>
 
       {isTeamLead && (
@@ -93,7 +108,7 @@ export function ContactFilters() {
       )}
 
       {isTeamLead && (
-        <label className="checkbox">
+        <label className="check">
           <input type="checkbox" checked={filters.archived} onChange={(e) => dispatch(archivedToggled(e.target.checked))} />
           Archived
         </label>

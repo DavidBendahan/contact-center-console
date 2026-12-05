@@ -7,7 +7,7 @@ import { formatDateTime } from '../../lib/format'
 import { useListInteractionsQuery } from './interactionsApi'
 
 const ICON: Record<string, IconName> = { phone: 'phone', email: 'mail', sms: 'sms', chat: 'chat' }
-const TYPE_LABEL: Record<string, string> = { phone: 'Phone', email: 'Email', sms: 'SMS', chat: 'Chat' }
+const TYPE_LABEL: Record<string, string> = { phone: 'Call', email: 'Email', sms: 'SMS', chat: 'Chat' }
 
 /**
  * Newest first. Each "Load older" click renders one more keyset page, and every page is
@@ -20,18 +20,19 @@ const TYPE_LABEL: Record<string, string> = { phone: 'Phone', email: 'Email', sms
  * after it, the later pages are dropped and "Load older" continues from the new cursor.
  * (After a locally created interaction the page remounts on its first page.)
  */
-export function InteractionTimeline({ contactId }: { contactId: number }) {
+export function InteractionTimeline({ contactId, highlightNewest = false }: { contactId: number; highlightNewest?: boolean }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null])
 
   return (
     <section className="stack-sm" aria-label="Interaction history">
-      <h3 style={{ marginBottom: 14 }}>Interaction history</h3>
+      <h2 style={{ marginBottom: 12 }}>Interaction history</h2>
       <ol className="timeline">
         {cursors.map((cursor, index) => (
           <TimelinePage
             key={cursor ?? 'first'}
             contactId={contactId}
             cursor={cursor}
+            highlightFirst={highlightNewest && index === 0}
             isLast={index === cursors.length - 1}
             expectedNext={cursors[index + 1]}
             onLoadOlder={(next) => setCursors((c) => [...c, next])}
@@ -51,9 +52,11 @@ interface PageProps {
   expectedNext: string | null | undefined
   onLoadOlder: (cursor: string) => void
   onBoundaryMoved: () => void
+  /** Just logged: the newest item arrives with a short gold wash. */
+  highlightFirst: boolean
 }
 
-function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, onBoundaryMoved }: PageProps) {
+function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, onBoundaryMoved, highlightFirst }: PageProps) {
   const { currentData: data, error, isLoading, isFetching, refetch } = useListInteractionsQuery({ contactId, cursor })
   const actualNext = data?.meta.next_cursor ?? null
 
@@ -93,8 +96,8 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
       {cursor === null && items.length === 0 && (
         <li className="muted">No interactions yet. The first call you log appears here.</li>
       )}
-      {items.map((i) => (
-        <li key={i.id} className="timeline-item">
+      {items.map((i, n) => (
+        <li key={i.id} className={highlightFirst && n === 0 ? 'timeline-item arrive' : 'timeline-item'}>
           <span className="timeline-rail" aria-hidden="true">
             <span className={`timeline-icon type-${i.type}`}>
               <Icon name={ICON[i.type] ?? 'chat'} />

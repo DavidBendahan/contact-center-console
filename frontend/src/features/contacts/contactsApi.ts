@@ -62,7 +62,7 @@ export const contactsApi = baseApi.injectEndpoints({
       transformResponse: (response: Envelope<Contact>) => response.data,
       // Write the server's answer straight into the detail cache: the new version number
       // must be what the next save sends, without waiting for a refetch. On a 409 the body
-      // carries the record as it is now, so the cache learns it too ("Discard mine" then
+      // carries the record as it is now, so the cache learns it too ("Use theirs" then
       // shows the same record the page shows).
       async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
         const epoch = (getState() as RootState).auth.epoch // the identity this mutation was started for

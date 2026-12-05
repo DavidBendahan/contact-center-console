@@ -8,17 +8,26 @@ function initials(name: string): string {
   return (first + last).toUpperCase()
 }
 
-/** Initials on a colour picked from the name, so the same person always looks the same. */
-export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
+interface Props {
+  name: string
+  size?: 'sm' | 'md' | 'lg' | 'xl'
+  /** Customers are neutral squares; colleagues get a colour of their own, so the same agent always looks the same. */
+  kind?: 'customer' | 'person'
+}
+
+export function Avatar({ name, size = 'md', kind = 'person' }: Props) {
+  if (kind === 'customer') {
+    return (
+      <span className={`avatar avatar-${size} avatar-customer`} aria-hidden="true">
+        {initials(name)}
+      </span>
+    )
+  }
   let hash = 0
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
   const hue = HUES[hash % HUES.length]
   return (
-    <span
-      className={`avatar avatar-${size}`}
-      style={{ background: `hsl(${hue} 70% 94%)`, color: `hsl(${hue} 55% 32%)`, borderColor: `hsl(${hue} 60% 86%)` }}
-      aria-hidden="true"
-    >
+    <span className={`avatar avatar-${size}`} style={{ background: `hsl(${hue} 70% 94%)`, color: `hsl(${hue} 55% 32%)` }} aria-hidden="true">
       {initials(name)}
     </span>
   )

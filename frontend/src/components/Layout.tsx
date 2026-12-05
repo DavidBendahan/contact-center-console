@@ -9,7 +9,7 @@ import { Avatar } from './Avatar'
 import { ErrorBanner } from './ErrorBanner'
 import { Icon } from './Icon'
 
-export function BrandMark({ size = 20 }: { size?: number }) {
+export function BrandMark({ size = 18 }: { size?: number }) {
   return (
     <span className="brand-mark" aria-hidden="true">
       <Icon name="layers" size={size} />
@@ -25,6 +25,8 @@ export function Layout() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const [logoutError, setLogoutError] = useState<AppError | null>(null)
+  // Phone only: the navigation folds into a menu under the app bar.
+  const [menuOpen, setMenuOpen] = useState(false)
   const isLead = user?.role === 'team_lead'
   const onList = pathname === '/contacts'
   const showingUnassigned = onList && filters.agentId === 'unassigned'
@@ -43,65 +45,76 @@ export function Layout() {
   }
 
   function showAgentFilter(value: '' | 'unassigned') {
+    setMenuOpen(false)
     if (filters.agentId !== value) dispatch(agentChanged(value))
     navigate('/contacts')
   }
 
   return (
-    <div className="app">
-      <aside className="sidebar">
-        <Link to="/contacts" className="brand">
-          <BrandMark />
-          <span className="brand-text">
-            <span className="brand-name">Contact Center</span>
-            <span className="brand-sub">Operations console</span>
-          </span>
-        </Link>
-
-        <nav className="mainnav" aria-label="Main">
-          <span className="nav-heading">{isLead ? 'Team' : 'Workspace'}</span>
-          {isLead ? (
-            <>
-              <button type="button" className={onList && !showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('')}>
-                <Icon name="users" size={18} />
-                All contacts
-              </button>
-              <button type="button" className={showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('unassigned')}>
-                <Icon name="inbox" size={18} />
-                Unassigned
-              </button>
-            </>
-          ) : (
-            <Link to="/contacts" className={onList ? 'navlink active' : 'navlink'}>
-              <Icon name="users" size={18} />
-              My contacts
-            </Link>
-          )}
-          <Link to="/contacts/new" className={pathname === '/contacts/new' ? 'navlink active' : 'navlink'}>
-            <Icon name="plus" size={18} />
-            New contact
-          </Link>
-        </nav>
-
-        {user && (
-          <div className="userchip">
-            <Avatar name={user.name} size="lg" />
-            <span className="userchip-text">
-              <span className="userchip-name">{user.name}</span>
-              <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>
+    <div className={import.meta.env.VITE_DEMO === '1' ? 'app demo-build' : 'app'}>
+      <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
+        <div className="sidebar-top">
+          <Link to="/contacts" className="brand" onClick={() => setMenuOpen(false)}>
+            <BrandMark />
+            <span className="brand-text">
+              <span className="brand-name">Contact Center</span>
+              <span className="brand-sub">Operations console</span>
             </span>
-            <button
-              type="button"
-              className="signout"
-              onClick={onLogout}
-              disabled={isLoading}
-              aria-label={isLoading ? 'Signing out…' : 'Sign out'}
-              title="Sign out"
-            >
-              <Icon name="logout" size={18} />
-            </button>
-          </div>
-        )}
+          </Link>
+          <button
+            type="button"
+            className="menu-toggle"
+            aria-expanded={menuOpen}
+            aria-controls="sidebar-body"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            onClick={() => setMenuOpen((o) => !o)}
+          >
+            <Icon name={menuOpen ? 'close' : 'menu'} size={20} />
+          </button>
+        </div>
+
+        <div className="sidebar-body" id="sidebar-body">
+          <nav className="mainnav" aria-label="Main">
+            <span className="nav-heading">{isLead ? 'Team' : 'Workspace'}</span>
+            {isLead ? (
+              <>
+                <button type="button" className={onList && !showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('')}>
+                  <Icon name="users" size={18} />
+                  All contacts
+                </button>
+                <button type="button" className={showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('unassigned')}>
+                  <Icon name="inbox" size={18} />
+                  Unassigned
+                </button>
+              </>
+            ) : (
+              <Link to="/contacts" className={onList ? 'navlink active' : 'navlink'} onClick={() => setMenuOpen(false)}>
+                <Icon name="users" size={18} />
+                My contacts
+              </Link>
+            )}
+          </nav>
+
+          {user && (
+            <div className="userchip">
+              <Avatar name={user.name} size="lg" />
+              <span className="userchip-text">
+                <span className="userchip-name">{user.name}</span>
+                <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>
+              </span>
+              <button
+                type="button"
+                className="signout"
+                onClick={onLogout}
+                disabled={isLoading}
+                aria-label={isLoading ? 'Signing out…' : 'Sign out'}
+                title="Sign out"
+              >
+                <Icon name="logout" size={18} />
+              </button>
+            </div>
+          )}
+        </div>
       </aside>
 
       <main className="content">

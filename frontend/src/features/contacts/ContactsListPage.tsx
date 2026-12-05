@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CONTACT_STATUSES, type ContactStatus } from '../../api/types'
 import { toAppError } from '../../api/errors'
@@ -6,9 +6,9 @@ import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { Avatar } from '../../components/Avatar'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon } from '../../components/Icon'
-import { Spinner } from '../../components/Spinner'
 import { StatusBadge } from '../../components/StatusBadge'
 import { formatDate, formatRelative, STATUS_LABEL } from '../../lib/format'
+import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { ContactFilters } from './ContactFilters'
 import { selectRevokedIds } from './contactAccessSlice'
@@ -16,6 +16,7 @@ import {
   filtersRefreshed,
   nextPage,
   previousPage,
+  searchChanged,
   selectContactFilters,
   selectListParams,
   selectPageNumber,
@@ -37,6 +38,12 @@ function share(part: number | undefined, total: number | undefined): string {
   return `${Math.round((part / total) * 100)}%`
 }
 
+/** Typing in a field must never trigger a shortcut. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+}
+
 export function ContactsListPage() {
   const dispatch = useAppDispatch()
   const navigate = useNavigate()
@@ -44,6 +51,7 @@ export function ContactsListPage() {
   const pageNumber = useAppSelector(selectPageNumber)
   const filters = useAppSelector(selectContactFilters)
   const user = useAppSelector(selectCurrentUser)
+  const isPhone = useMediaQuery(PHONE_QUERY)
 
   const { data, currentData, error, isLoading, isFetching, refetch } = useListContactsQuery(params)
   // Badge counts are per scope and agent only (not per search term, which would make every
@@ -56,31 +64,67 @@ export function ContactsListPage() {
   const revoked = useAppSelector(selectRevokedIds)
   // An agent's list holds only their own contacts, so an "Agent" column would repeat their name.
   const isTeamLead = useAppSelector(selectIsTeamLead)
+  const unassignedView = filters.agentId === 'unassigned'
+  const showAgent = isTeamLead && !unassignedView
   // A contact the server has refused since this page was cached is not shown again from
   // the cache; it comes back only if a fresh load returns it (contactAccessSlice).
   const contacts = ((currentData ?? data)?.data ?? []).filter((c) => revoked[c.id] === undefined)
   const nextCursor = data?.meta.next_cursor ?? null
 
+  // Keyboard: "/" jumps to search, "n" starts a new contact.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return
+      if (e.key === '/') {
+        e.preventDefault()
+        document.getElementById('contact-search')?.focus()
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault()
+        navigate('/contacts/new')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate])
+
   const firstName = user?.name.split(' ')[0] ?? ''
   const [now] = useState(() => new Date())
-  const title = isTeamLead
-    ? filters.agentId === 'unassigned'
-      ? 'Unassigned contacts'
-      : filters.archived
-        ? 'Archived contacts'
-        : 'All contacts'
-    : `${greeting(now.getHours())}, ${firstName}`
+  const title = isTeamLead ? (unassignedView ? 'Unassigned contacts' : filters.archived ? 'Archived contacts' : 'All contacts') : 'My contacts'
   const total = counts?.total
+  const of = filters.status !== '' && counts ? `${counts[filters.status] ?? 0} ${STATUS_LABEL[filters.status].toLowerCase()} of ${total}` : null
   const subtitle = isTeamLead
-    ? filters.agentId === 'unassigned'
-      ? `${total ?? 'These'} customers are waiting for an owner. Open one to assign it.`
-      : `${total ?? 'Every'} customers across the team. Open one to reassign or archive it.`
-    : `${total ?? 'Your'} customers are assigned to you. The most recent conversation is at the top.`
+    ? unassignedView
+      ? of
+        ? `${of} unassigned.`
+        : `${total ?? 'These'} customers are waiting for an owner. Open one to assign it.`
+      : of
+        ? `${of}.`
+        : `${total ?? 'All'} customers across the team. Open one to reassign or archive it.`
+    : `${greeting(now.getHours())}, ${firstName}. ${of ? `${of}.` : `${total ?? 'Your'} customers, newest conversation first.`}`
 
-  const tiles: { key: '' | ContactStatus; label: string; value: number | undefined }[] = [
-    { key: '', label: 'All contacts', value: total },
+  const segments: { key: '' | ContactStatus; label: string; value: number | undefined }[] = [
+    { key: '', label: unassignedView ? 'All unassigned' : 'All', value: total },
     ...CONTACT_STATUSES.map((s) => ({ key: s, label: STATUS_LABEL[s], value: counts?.[s] })),
   ]
+  const columns = showAgent ? [24, 24, 12, 16, 12, 12] : [30, 28, 14, 14, 14]
+  const hasFilters = filters.search !== '' || filters.status !== ''
+
+  function clearFilters() {
+    dispatch(searchChanged(''))
+    dispatch(statusChanged(''))
+  }
+
+  const empty = (
+    <div className="empty-state">
+      <Icon name="inbox" size={28} />
+      <p>{hasFilters ? 'No contacts match these filters.' : 'No contacts here yet.'}</p>
+      {hasFilters && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
+          Clear filters
+        </button>
+      )}
+    </div>
+  )
 
   return (
     <div className="stack">
@@ -95,7 +139,7 @@ export function ContactsListPage() {
               and really asks the server again (invalidation), even when already on page one. */}
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-secondary desktop-only"
             disabled={isFetching}
             onClick={() => {
               dispatch(filtersRefreshed())
@@ -105,31 +149,31 @@ export function ContactsListPage() {
             <Icon name="refresh" />
             Refresh
           </button>
-          <Link className="btn btn-primary-lift" to="/contacts/new">
+          <Link className="btn" to="/contacts/new" title="New contact (N)">
             <Icon name="plus" />
             New contact
           </Link>
         </div>
       </div>
 
-      <div className="stat-row" role="group" aria-label="Filter by status">
-        {tiles.map((t) => {
+      <div className="status-strip" role="group" aria-label="Filter by status">
+        {segments.map((t) => {
           const active = filters.status === t.key
           return (
             <button
               key={t.key || 'all'}
               type="button"
-              className={active ? 'stat-tile is-active' : 'stat-tile'}
+              className={active ? 'status-seg is-active' : 'status-seg'}
               aria-pressed={active}
               onClick={() => dispatch(statusChanged(t.key))}
             >
-              <span className="stat-label">
+              <span className="seg-label">
                 {t.key && <span className={`badge-dot dot-${t.key}`} aria-hidden="true" />}
                 {t.label}
               </span>
-              <span className="stat-figure">
-                <span className="stat-value">{t.value ?? '–'}</span>
-                {t.key && <span className="stat-share">{share(t.value, total)}</span>}
+              <span className="seg-figure">
+                <span className="seg-value">{t.value ?? '–'}</span>
+                {t.key && <span className="seg-share">{share(t.value, total)}</span>}
               </span>
             </button>
           )
@@ -146,88 +190,125 @@ export function ContactsListPage() {
         )}
 
         {isLoading ? (
-          <div className="filters">
-            <Spinner label="Loading contacts…" />
+          <div aria-busy="true" aria-label="Loading contacts…">
+            <ul className="rows">
+              {Array.from({ length: 6 }, (_, i) => (
+                <li key={i} className="row-link">
+                  <span className="sk sk-av" />
+                  <span className="row-main" style={{ gap: 8 }}>
+                    <span className="sk" style={{ width: `${40 - i * 3}%` }} />
+                    <span className="sk" style={{ width: `${26 + i * 2}%` }} />
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
         ) : (
           !error && (
             <div className={isFetching ? 'table-wrap is-refreshing' : 'table-wrap'} aria-busy={isFetching} inert={stale ? true : undefined}>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Customer</th>
-                    <th>Contact</th>
-                    <th>Status</th>
-                    {isTeamLead && <th>Agent</th>}
-                    <th>Last interaction</th>
-                    <th>Created</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {contacts.map((c) => (
-                    <tr key={c.id} className="clickable" onClick={() => !stale && navigate(`/contacts/${c.id}`)}>
-                      <td>
-                        <div className="person">
-                          <Avatar name={c.name} />
-                          <div className="person-text">
-                            <Link to={`/contacts/${c.id}`} className="person-name" onClick={(e) => e.stopPropagation()}>
-                              {c.name}
-                            </Link>
-                            <span className="person-sub">{c.company ?? 'No company'}</span>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="cell-muted">
-                        <span className="reach">
-                          <span>{c.email ?? 'No email'}</span>
-                          <span className="tabular">{c.phone ?? 'No phone'}</span>
-                        </span>
-                      </td>
-                      <td>
-                        <StatusBadge status={c.status} />
-                      </td>
-                      {isTeamLead && (
-                        <td>
-                          {c.assigned_agent ? (
-                            <span className="agent-cell">
-                              <Avatar name={c.assigned_agent.name} size="sm" />
-                              {c.assigned_agent.name}
-                            </span>
-                          ) : (
-                            <span className="tag-unassigned">Unassigned</span>
-                          )}
-                        </td>
-                      )}
-                      <td title={c.last_interaction_at ?? undefined}>
-                        <span className="when">
-                          <Icon name="clock" size={14} />
-                          {formatRelative(c.last_interaction_at)}
-                        </span>
-                      </td>
-                      <td className="cell-muted">{formatDate(c.created_at)}</td>
-                    </tr>
-                  ))}
-                  {contacts.length === 0 && (
+              {isPhone ? (
+                contacts.length === 0 ? (
+                  empty
+                ) : (
+                  <ul className="rows" aria-label="Contacts">
+                    {contacts.map((c) => (
+                      <li key={c.id}>
+                        <Link to={`/contacts/${c.id}`} className="row-link">
+                          <Avatar name={c.name} kind="customer" />
+                          <span className="row-main">
+                            <b>{c.name}</b>
+                            <span>{c.company ?? 'No company'}</span>
+                          </span>
+                          <span className="row-side">
+                            <StatusBadge status={c.status} />
+                            <span className="row-when">{formatRelative(c.last_interaction_at)}</span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              ) : (
+                <table className="table">
+                  <colgroup>
+                    {columns.map((w, i) => (
+                      <col key={i} style={{ width: `${w}%` }} />
+                    ))}
+                  </colgroup>
+                  <thead>
                     <tr>
-                      <td colSpan={isTeamLead ? 6 : 5} className="empty">
-                        <Icon name="inbox" size={28} />
-                        <div>No contacts match these filters.</div>
-                      </td>
+                      <th>Customer</th>
+                      <th>Contact</th>
+                      <th>Status</th>
+                      {showAgent && <th>Agent</th>}
+                      <th>Last interaction</th>
+                      <th>Created</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {contacts.map((c) => (
+                      <tr key={c.id} className="clickable" onClick={() => !stale && navigate(`/contacts/${c.id}`)}>
+                        <td>
+                          <div className="person">
+                            <Avatar name={c.name} kind="customer" />
+                            <div className="person-text">
+                              <Link to={`/contacts/${c.id}`} className="person-name" onClick={(e) => e.stopPropagation()}>
+                                {c.name}
+                              </Link>
+                              <span className="person-sub">{c.company ?? 'No company'}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="cell-muted">
+                          <span className="reach">
+                            <span>{c.email ?? 'No email'}</span>
+                            <span className="tabular">{c.phone ?? 'No phone'}</span>
+                          </span>
+                        </td>
+                        <td>
+                          <StatusBadge status={c.status} />
+                        </td>
+                        {showAgent && (
+                          <td>
+                            {c.assigned_agent ? (
+                              <span className="agent-cell">
+                                <Avatar name={c.assigned_agent.name} size="sm" />
+                                <span>{c.assigned_agent.name}</span>
+                              </span>
+                            ) : (
+                              <span className="tag-unassigned">Unassigned</span>
+                            )}
+                          </td>
+                        )}
+                        <td title={c.last_interaction_at ?? undefined}>
+                          <span className="when">
+                            <Icon name="clock" size={14} />
+                            {formatRelative(c.last_interaction_at)}
+                          </span>
+                        </td>
+                        <td className="cell-muted">{formatDate(c.created_at)}</td>
+                      </tr>
+                    ))}
+                    {contacts.length === 0 && (
+                      <tr>
+                        <td colSpan={columns.length} style={{ height: 'auto', whiteSpace: 'normal' }}>
+                          {empty}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
             </div>
           )
         )}
 
         <nav className="pager" aria-label="Pagination">
-          <span className="muted small">25 per page</span>
+          <span className="muted small">Page {pageNumber} · 25 per page</span>
           <div className="pager-buttons">
             <button type="button" className="btn btn-secondary" disabled={pageNumber <= 1 || isFetching} onClick={() => dispatch(previousPage())}>
               Previous
             </button>
-            <span className="pager-page">Page {pageNumber}</span>
             <button
               type="button"
               className="btn btn-secondary"

@@ -33,6 +33,8 @@ export function ContactDetailPage() {
   const [restore, restoreState] = useRestoreContactMutation()
   const [editing, setEditing] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  // Phone only: secondary facts fold away behind a Details button.
+  const [showDetails, setShowDetails] = useState(false)
   // Bumped after each new interaction: remounts the timeline on its first page, because
   // keyset cursors for older pages were computed before the new row shifted the list.
   const [timelineKey, setTimelineKey] = useState(0)
@@ -69,21 +71,30 @@ export function ContactDetailPage() {
       <Link to="/contacts" className="back-link">← Back to contacts</Link>
 
       {archived && (
-        <div className="banner banner-warning">This contact was archived on {formatDateTime(contact.archived_at)}. It is read-only until restored.</div>
+        <div className="banner banner-warning">
+          <div className="banner-body">
+            <span className="banner-icon" aria-hidden="true">
+              <Icon name="archive" />
+            </span>
+            <span>This contact was archived on {formatDateTime(contact.archived_at)}. It is read-only until restored.</span>
+          </div>
+        </div>
       )}
       {loadError && <ErrorBanner error={loadError} onRetry={refetch} title="Showing the last loaded version; refreshing it failed." />}
       {actionError && <ErrorBanner error={toAppError(actionError)} />}
 
-      <section className="card hero">
-        <div className="hero-top">
-          <Avatar name={contact.name} size="xl" />
-          <div className="hero-title">
-            <div className="hero-name">
-              <h1>{contact.name}</h1>
-              <StatusBadge status={contact.status} />
+      <div className="workspace">
+        <aside className="context" aria-label="Customer">
+          <section className="card identity">
+            <div className="identity-head">
+              <Avatar name={contact.name} size="xl" kind="customer" />
+              <div className="identity-title">
+                <h1>{contact.name}</h1>
+                <StatusBadge status={contact.status} />
+              </div>
             </div>
-            <span className="hero-sub">
-              {contact.company ?? 'No company'}
+            <span className="identity-sub">
+              <span>{contact.company ?? 'No company'}</span>
               {' · '}
               {contact.assigned_agent
                 ? contact.assigned_agent.id === me?.id
@@ -91,75 +102,53 @@ export function ContactDetailPage() {
                   : `Assigned to ${contact.assigned_agent.name}`
                 : 'Unassigned'}
             </span>
-          </div>
-          <div className="row">
-            {contact.phone && (
-              <a className="btn btn-secondary" href={`tel:${contact.phone}`}>
-                <Icon name="phone" />
-                Call
-              </a>
-            )}
-            {contact.email && (
-              <a className="btn btn-secondary" href={`mailto:${contact.email}`}>
-                <Icon name="mail" />
-                Email
-              </a>
-            )}
-            {!archived && !editing && (
-              <button type="button" className="btn" onClick={() => setEditing(true)}>
-                <Icon name="edit" />
-                Edit
-              </button>
-            )}
-          </div>
-        </div>
-        <dl className="facts">
-          <div className="fact">
-            <dt>Email</dt>
-            <dd>{contact.email ?? '—'}</dd>
-          </div>
-          <div className="fact">
-            <dt>Phone</dt>
-            <dd className="tabular">{contact.phone ?? '—'}</dd>
-          </div>
-          <div className="fact">
-            <dt>Company</dt>
-            <dd>{contact.company ?? '—'}</dd>
-          </div>
-          <div className="fact">
-            <dt>Assigned agent</dt>
-            <dd>{contact.assigned_agent?.name ?? 'Unassigned'}</dd>
-          </div>
-          <div className="fact">
-            <dt>Last interaction</dt>
-            <dd>{formatDateTime(contact.last_interaction_at)}</dd>
-          </div>
-          <div className="fact">
-            <dt>Customer since</dt>
-            <dd>{formatDate(contact.created_at)}</dd>
-          </div>
-        </dl>
-      </section>
+            <div className="identity-actions">
+              {contact.phone && (
+                <a className="btn btn-secondary" href={`tel:${contact.phone}`}>
+                  <Icon name="phone" />
+                  Call
+                </a>
+              )}
+              {contact.email && (
+                <a className="btn btn-secondary" href={`mailto:${contact.email}`}>
+                  <Icon name="mail" />
+                  Email
+                </a>
+              )}
+              {!archived && !editing && (
+                <button type="button" className="btn btn-secondary" onClick={() => setEditing(true)}>
+                  <Icon name="edit" />
+                  Edit
+                </button>
+              )}
+            </div>
+            <dl className={showDetails ? 'facts show-more' : 'facts'}>
+              <div className="fact">
+                <dt>Email</dt>
+                <dd title={contact.email ?? undefined}>{contact.email ?? '—'}</dd>
+              </div>
+              <div className="fact">
+                <dt>Phone</dt>
+                <dd className="tabular">{contact.phone ?? '—'}</dd>
+              </div>
+              <div className="fact more">
+                <dt>Last interaction</dt>
+                <dd>{formatDateTime(contact.last_interaction_at)}</dd>
+              </div>
+              <div className="fact more">
+                <dt>Customer since</dt>
+                <dd>{formatDate(contact.created_at)}</dd>
+              </div>
+            </dl>
+            <button type="button" className="btn btn-secondary btn-sm details-toggle" aria-expanded={showDetails} onClick={() => setShowDetails((v) => !v)}>
+              {showDetails ? 'Fewer details' : 'Details'}
+            </button>
+          </section>
 
-      {editing && (
-        <ContactForm
-          contact={contact}
-          submitLabel="Save changes"
-          onCancel={() => setEditing(false)}
-          onSubmit={async (values, version) => {
-            await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
-            setEditing(false)
-          }}
-        />
-      )}
-
-      <div className="detail-grid">
-        <div className="stack">
-          <AddInteractionForm contactId={contact.id} disabled={archived} onSaved={() => setTimelineKey((k) => k + 1)} />
           {isTeamLead && (
-            <aside className="card stack-sm side-card" aria-label="Team lead actions">
-              <h3>Team lead</h3>
-              <p className="side-note">Reassigning takes effect at once: the current agent loses access on their next request.</p>
+            <section className="card stack-sm" aria-label="Team lead actions">
+              <h2>Team lead</h2>
+              <p className="side-note">Reassigning takes effect at once.</p>
               {!archived && <AssignAgentControl contact={contact} />}
               {archived ? (
                 <button type="button" className="btn" disabled={restoreState.isLoading} onClick={() => restore(contact.id)}>
@@ -171,12 +160,27 @@ export function ContactDetailPage() {
                   Archive contact
                 </button>
               )}
-            </aside>
+            </section>
           )}
+        </aside>
+
+        <div className="activity">
+          {editing && (
+            <ContactForm
+              contact={contact}
+              submitLabel="Save changes"
+              onCancel={() => setEditing(false)}
+              onSubmit={async (values, version) => {
+                await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
+                setEditing(false)
+              }}
+            />
+          )}
+          <AddInteractionForm contactId={contact.id} disabled={archived} onSaved={() => setTimelineKey((k) => k + 1)} />
+          <section className="card">
+            <InteractionTimeline key={timelineKey} contactId={contact.id} highlightNewest={timelineKey > 0} />
+          </section>
         </div>
-        <section className="card">
-          <InteractionTimeline key={timelineKey} contactId={contact.id} />
-        </section>
       </div>
 
       <ConfirmDialog

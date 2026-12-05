@@ -60,7 +60,7 @@ export function AssignAgentControl({ contact }: { contact: Contact }) {
       <ConfirmDialog
         open={pending !== undefined}
         title={`Reassign ${contact.name}?`}
-        body={`Move ${contact.name} from ${pending?.fromName ?? 'Unassigned'} to ${target ?? '…'}? The current agent will lose access.`}
+        body="The current agent loses access on their next request."
         confirmLabel="Reassign"
         busy={saving}
         onConfirm={confirm}

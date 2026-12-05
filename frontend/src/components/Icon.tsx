@@ -22,6 +22,10 @@ const PATHS = {
   bolt: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
   layers: 'M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  close: 'M18 6 6 18M6 6l12 12',
+  arrow: 'M5 12h14M13 5l7 7-7 7',
+  chevron: 'm6 9 6 6 6-6',
 } as const
 
 export type IconName = keyof typeof PATHS
