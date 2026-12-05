@@ -3,8 +3,16 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { toAppError } from '../../api/errors'
 import { useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Icon, type IconName } from '../../components/Icon'
+import { BrandMark } from '../../components/Layout'
 import { useLoginMutation } from './authApi'
 import { selectAuthStatus } from './authSlice'
+
+const POINTS: { icon: IconName; title: string; text: string }[] = [
+  { icon: 'shield', title: 'Only your customers', text: 'Each agent sees and edits only the customers assigned to them.' },
+  { icon: 'check', title: 'No lost edits', text: 'If two people change a customer, nothing is silently overwritten.' },
+  { icon: 'bolt', title: 'Never logged twice', text: 'A call saved during a network drop is recorded once.' },
+]
 
 export function LoginPage() {
   const [email, setEmail] = useState('')
@@ -33,15 +41,41 @@ export function LoginPage() {
 
   return (
     <main className="login">
-      <form className="card login-card" onSubmit={onSubmit} noValidate>
-        <h1>Contact Center</h1>
-        <p className="muted">Sign in to manage your contacts.</p>
+      <section className="login-art">
+        <div className="brand">
+          <BrandMark size={22} />
+          <span className="brand-name" style={{ fontSize: 18 }}>
+            Contact Center
+          </span>
+        </div>
+        <div className="login-pitch">
+          <h2>Every customer, every conversation, in one calm place.</h2>
+          <p>Agents work their own customers. Team leads see the whole floor, reassign and archive.</p>
+        </div>
+        <div className="login-points">
+          {POINTS.map((p) => (
+            <div key={p.title} className="login-point">
+              <span className="pi" aria-hidden="true">
+                <Icon name={p.icon} size={17} />
+              </span>
+              <b>{p.title}</b>
+              <span>{p.text}</span>
+            </div>
+          ))}
+        </div>
+      </section>
+      <div className="login-side">
+      <form className="login-card" onSubmit={onSubmit} noValidate>
+        <div className="stack-sm" style={{ gap: 6 }}>
+          <h1>Welcome back</h1>
+          <p className="muted">Sign in to manage your contacts.</p>
+        </div>
 
         {appError && !fieldError && <ErrorBanner error={appError} />}
 
         <label>
-          Email
-          <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          Work email
+          <input type="email" placeholder="name@company.com" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
         <label>
           Password
@@ -63,6 +97,7 @@ export function LoginPage() {
           {isLoading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      </div>
     </main>
   )
 }

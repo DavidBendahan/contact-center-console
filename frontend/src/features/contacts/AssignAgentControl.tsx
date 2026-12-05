@@ -3,6 +3,8 @@ import { toAppError } from '../../api/errors'
 import type { Contact } from '../../api/types'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Avatar } from '../../components/Avatar'
+import { Icon } from '../../components/Icon'
 import { useListAgentsQuery } from '../agents/agentsApi'
 import { useAssignContactMutation } from './contactsApi'
 
@@ -57,13 +59,31 @@ export function AssignAgentControl({ contact }: { contact: Contact }) {
       {error && <ErrorBanner error={toAppError(error)} title="Reassignment failed." />}
       <ConfirmDialog
         open={pending !== undefined}
-        title="Reassign contact?"
+        title={`Reassign ${contact.name}?`}
         body={`Move ${contact.name} from ${pending?.fromName ?? 'Unassigned'} to ${target ?? '…'}? The current agent will lose access.`}
         confirmLabel="Reassign"
         busy={saving}
         onConfirm={confirm}
         onCancel={() => setPending(undefined)}
-      />
+      >
+        <div className="handover" aria-hidden="true">
+          <span className="handover-side">
+            <Avatar name={pending?.fromName ?? 'Unassigned'} size="lg" />
+            <span>
+              <small>From</small>
+              <b>{pending?.fromName ?? 'Unassigned'}</b>
+            </span>
+          </span>
+          <Icon name="back" size={20} className="flip" />
+          <span className="handover-side">
+            <Avatar name={target ?? '…'} size="lg" />
+            <span>
+              <small>To</small>
+              <b>{target ?? '…'}</b>
+            </span>
+          </span>
+        </div>
+      </ConfirmDialog>
     </div>
   )
 }

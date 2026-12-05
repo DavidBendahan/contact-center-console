@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { CONTACT_STATUSES, type Contact, type ContactInput, type ContactStatus } from '../../api/types'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Icon } from '../../components/Icon'
 import { STATUS_LABEL } from '../../lib/format'
 
 export type FormValues = Pick<ContactInput, 'name' | 'email' | 'phone' | 'company' | 'status'>
@@ -133,49 +134,55 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
 
   return (
     <form className="card stack" onSubmit={save} noValidate aria-busy={saving}>
+      <h2>{contact ? 'Edit contact' : 'Contact details'}</h2>
+
       {conflict && theirs && (
-        <div className="banner banner-warning" role="alert">
-          <div className="stack-sm">
-            <strong>Someone else saved this contact while you were editing.</strong>
-            {changedByThem.length > 0 ? (
-              <table className="diff">
-                <thead>
-                  <tr>
-                    <th>Field</th>
-                    <th>When you opened it</th>
-                    <th>Their saved value</th>
-                    <th>Your value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {changedByThem.map(({ key, label }) => (
-                    <tr key={key} className={overlapping.has(key) ? 'diff-overlap' : undefined}>
-                      <td>{label}</td>
-                      <td>{String(normalise(baseline)[key] ?? '—')}</td>
-                      <td>{String(normalise(theirs)[key] ?? '—')}</td>
-                      <td>
-                        {String(normalise(values)[key] ?? '—')}
-                        {overlapping.has(key) && <strong> · you also changed this</strong>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <span>They changed something else on the record (for example its owner or archive state).</span>
-            )}
-            <span className="small">
+        <div className="conflict" role="alert">
+          <div className="conflict-head">
+            <span className="banner-icon" style={{ background: '#f6e3b8', color: '#7a5200' }} aria-hidden="true">
+              <Icon name="alert" />
+            </span>
+            <div>
+              <strong>Someone else saved this contact while you were editing.</strong>
+              <span>Nothing was overwritten. Compare, then choose.</span>
+            </div>
+          </div>
+          {changedByThem.length > 0 ? (
+            <div className="diff">
+              {changedByThem.map(({ key, label }) => (
+                <div key={key} className={overlapping.has(key) ? 'diff-row diff-overlap' : 'diff-row'}>
+                  <div className="diff-cell">
+                    <span className="diff-label">{label} when you opened it</span>
+                    <span className="diff-value old">{String(normalise(baseline)[key] ?? '—')}</span>
+                  </div>
+                  <div className="diff-cell theirs">
+                    <span className="diff-label">Their saved value</span>
+                    <span className="diff-value">{String(normalise(theirs)[key] ?? '—')}</span>
+                  </div>
+                  <div className="diff-cell">
+                    <span className="diff-label">Your value</span>
+                    <span className="diff-value">
+                      {String(normalise(values)[key] ?? '—')}
+                      {overlapping.has(key) && <strong> · you also changed this</strong>}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <span>They changed something else on the record (for example its owner or archive state).</span>
+          )}
+          <div className="row">
+            <button type="button" className="btn" onClick={keepMine}>
+              Keep mine (then save again)
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={takeTheirs}>
+              Discard mine, load theirs
+            </button>
+            <span className="small" style={{ color: 'var(--warn-ink)' }}>
               Keeping yours saves only the fields you changed
               {[...overlapping].length > 0 ? `: ${[...overlapping].join(', ')}` : ''}. Their other changes are kept.
             </span>
-            <div className="row">
-              <button type="button" className="btn btn-secondary" onClick={takeTheirs}>
-                Discard mine, load theirs
-              </button>
-              <button type="button" className="btn" onClick={keepMine}>
-                Keep mine (then save again)
-              </button>
-            </div>
           </div>
         </div>
       )}

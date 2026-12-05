@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { CONTACT_STATUSES, type ContactSort, type SortDirection, type StatusCounts } from '../../api/types'
+import type { ContactSort, SortDirection } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
-import { STATUS_LABEL } from '../../lib/format'
+import { Icon } from '../../components/Icon'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
@@ -11,7 +11,6 @@ import {
   searchChanged,
   selectContactFilters,
   sortChanged,
-  statusChanged,
 } from './contactFiltersSlice'
 
 const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string }[] = [
@@ -21,7 +20,8 @@ const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string }[
   { value: 'created_at:asc', label: 'Oldest first' },
 ]
 
-export function ContactFilters({ counts }: { counts?: StatusCounts }) {
+/** Status is chosen with the tiles above the table (ContactsListPage). */
+export function ContactFilters() {
   const dispatch = useAppDispatch()
   const filters = useAppSelector(selectContactFilters)
   const isTeamLead = useAppSelector(selectIsTeamLead)
@@ -36,24 +36,17 @@ export function ContactFilters({ counts }: { counts?: StatusCounts }) {
 
   return (
     <section className="filters" aria-label="Filters">
-      <input
-        type="search"
-        placeholder="Search name, email, phone or company"
-        aria-label="Search contacts"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        maxLength={100}
-      />
-
-      <select aria-label="Status" value={filters.status} onChange={(e) => dispatch(statusChanged(e.target.value as typeof filters.status))}>
-        <option value="">All statuses{counts ? ` (${counts.total})` : ''}</option>
-        {CONTACT_STATUSES.map((s) => (
-          <option key={s} value={s}>
-            {STATUS_LABEL[s]}
-            {counts ? ` (${counts[s]})` : ''}
-          </option>
-        ))}
-      </select>
+      <label className="searchbox">
+        <Icon name="search" size={18} />
+        <input
+          type="search"
+          placeholder="Search by name, email, phone or company"
+          aria-label="Search contacts"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          maxLength={100}
+        />
+      </label>
 
       {isTeamLead && (
         <select

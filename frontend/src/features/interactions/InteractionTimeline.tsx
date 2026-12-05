@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { toAppError } from '../../api/errors'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Spinner } from '../../components/Spinner'
+import { Icon, type IconName } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
 import { useListInteractionsQuery } from './interactionsApi'
 
-const ICON: Record<string, string> = { phone: '☎', email: '✉', sms: '✆', chat: '💬' }
+const ICON: Record<string, IconName> = { phone: 'phone', email: 'mail', sms: 'sms', chat: 'chat' }
 const TYPE_LABEL: Record<string, string> = { phone: 'Phone', email: 'Email', sms: 'SMS', chat: 'Chat' }
 
 /**
@@ -24,7 +25,7 @@ export function InteractionTimeline({ contactId }: { contactId: number }) {
 
   return (
     <section className="stack-sm" aria-label="Interaction history">
-      <h3>Interaction history</h3>
+      <h3 style={{ marginBottom: 14 }}>Interaction history</h3>
       <ol className="timeline">
         {cursors.map((cursor, index) => (
           <TimelinePage
@@ -90,20 +91,23 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
         </li>
       )}
       {cursor === null && items.length === 0 && (
-        <li className="muted">No interactions yet.</li>
+        <li className="muted">No interactions yet. The first call you log appears here.</li>
       )}
       {items.map((i) => (
         <li key={i.id} className="timeline-item">
-          <span className="timeline-icon" aria-hidden="true">
-            {ICON[i.type] ?? '•'}
+          <span className="timeline-rail" aria-hidden="true">
+            <span className={`timeline-icon type-${i.type}`}>
+              <Icon name={ICON[i.type] ?? 'chat'} />
+            </span>
+            <span className="timeline-line" />
           </span>
-          <div>
-            <div className="row small">
+          <div className="timeline-body">
+            <div className="timeline-meta">
               <strong>{TYPE_LABEL[i.type] ?? i.type}</strong>
-              <time dateTime={i.timestamp} className="muted">
-                {formatDateTime(i.timestamp)}
-              </time>
-              <span className="muted">· {i.created_by?.name ?? 'Unknown'}</span>
+              {' · '}
+              <time dateTime={i.timestamp}>{formatDateTime(i.timestamp)}</time>
+              {' · '}
+              {i.created_by?.name ?? 'Unknown'}
             </div>
             <p className="note">{i.note}</p>
           </div>

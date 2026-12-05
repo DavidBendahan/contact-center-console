@@ -6,8 +6,10 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Spinner } from '../../components/Spinner'
 import { StatusBadge } from '../../components/StatusBadge'
-import { formatDateTime } from '../../lib/format'
-import { selectIsTeamLead } from '../auth/authSlice'
+import { Avatar } from '../../components/Avatar'
+import { Icon } from '../../components/Icon'
+import { formatDate, formatDateTime } from '../../lib/format'
+import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
 import { AssignAgentControl } from './AssignAgentControl'
@@ -19,6 +21,7 @@ export function ContactDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
   const isTeamLead = useAppSelector(selectIsTeamLead)
+  const me = useAppSelector(selectCurrentUser)
   // currentData, not data: never show (and never act on) a previous contact's record while
   // this one loads, or after the server stopped letting this user see it.
   const { currentData: contact, error, isLoading, isFetching, refetch } = useGetContactQuery(id, { skip: !Number.isInteger(id) })
@@ -43,7 +46,7 @@ export function ContactDetailPage() {
   if (revoked) {
     return (
       <div className="stack">
-        <Link to="/contacts">← Back to contacts</Link>
+        <Link to="/contacts" className="back-link">← Back to contacts</Link>
         <ErrorBanner error={loadError?.status === 404 ? loadError : toAppError({ status: 404, data: { message: 'This contact is no longer available to you.', code: 'not_found' } })} />
       </div>
     )
@@ -52,7 +55,7 @@ export function ContactDetailPage() {
   if (accessDenied || !contact) {
     return (
       <div className="stack">
-        <Link to="/contacts">← Back to contacts</Link>
+        <Link to="/contacts" className="back-link">← Back to contacts</Link>
         <ErrorBanner error={loadError ?? toAppError(undefined)} onRetry={accessDenied ? undefined : refetch} />
       </div>
     )
@@ -63,7 +66,7 @@ export function ContactDetailPage() {
 
   return (
     <div className="stack">
-      <Link to="/contacts">← Back to contacts</Link>
+      <Link to="/contacts" className="back-link">← Back to contacts</Link>
 
       {archived && (
         <div className="banner banner-warning">This contact was archived on {formatDateTime(contact.archived_at)}. It is read-only until restored.</div>
@@ -71,67 +74,109 @@ export function ContactDetailPage() {
       {loadError && <ErrorBanner error={loadError} onRetry={refetch} title="Showing the last loaded version; refreshing it failed." />}
       {actionError && <ErrorBanner error={toAppError(actionError)} />}
 
-      <div className="detail-grid">
-        <div className="stack">
-          {editing ? (
-            <ContactForm
-              contact={contact}
-              submitLabel="Save changes"
-              onCancel={() => setEditing(false)}
-              onSubmit={async (values, version) => {
-                await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
-                setEditing(false)
-              }}
-            />
-          ) : (
-            <section className="card stack-sm">
-              <div className="row-between">
-                <h1>{contact.name}</h1>
-                <StatusBadge status={contact.status} />
-              </div>
-              <dl className="facts">
-                <dt>Email</dt>
-                <dd>{contact.email ? <a href={`mailto:${contact.email}`}>{contact.email}</a> : '—'}</dd>
-                <dt>Phone</dt>
-                <dd>{contact.phone ? <a href={`tel:${contact.phone}`}>{contact.phone}</a> : '—'}</dd>
-                <dt>Company</dt>
-                <dd>{contact.company ?? '—'}</dd>
-                <dt>Assigned agent</dt>
-                <dd>{contact.assigned_agent?.name ?? 'Unassigned'}</dd>
-                <dt>Last interaction</dt>
-                <dd>{formatDateTime(contact.last_interaction_at)}</dd>
-                <dt>Created</dt>
-                <dd>{formatDateTime(contact.created_at)}</dd>
-              </dl>
-              {!archived && (
-                <div className="row">
-                  <button type="button" className="btn btn-secondary" onClick={() => setEditing(true)}>
-                    Edit
-                  </button>
-                </div>
-              )}
-            </section>
-          )}
-
-          <AddInteractionForm contactId={contact.id} disabled={archived} onSaved={() => setTimelineKey((k) => k + 1)} />
-          <InteractionTimeline key={timelineKey} contactId={contact.id} />
-        </div>
-
-        {isTeamLead && (
-          <aside className="card stack-sm" aria-label="Team lead actions">
-            <h3>Team lead</h3>
-            {!archived && <AssignAgentControl contact={contact} />}
-            {archived ? (
-              <button type="button" className="btn" disabled={restoreState.isLoading} onClick={() => restore(contact.id)}>
-                {restoreState.isLoading ? 'Restoring…' : 'Restore contact'}
-              </button>
-            ) : (
-              <button type="button" className="btn btn-danger" onClick={() => setConfirmArchive(true)}>
-                Archive contact
+      <section className="card hero">
+        <div className="hero-top">
+          <Avatar name={contact.name} size="xl" />
+          <div className="hero-title">
+            <div className="hero-name">
+              <h1>{contact.name}</h1>
+              <StatusBadge status={contact.status} />
+            </div>
+            <span className="hero-sub">
+              {contact.company ?? 'No company'}
+              {' · '}
+              {contact.assigned_agent
+                ? contact.assigned_agent.id === me?.id
+                  ? 'Assigned to you'
+                  : `Assigned to ${contact.assigned_agent.name}`
+                : 'Unassigned'}
+            </span>
+          </div>
+          <div className="row">
+            {contact.phone && (
+              <a className="btn btn-secondary" href={`tel:${contact.phone}`}>
+                <Icon name="phone" />
+                Call
+              </a>
+            )}
+            {contact.email && (
+              <a className="btn btn-secondary" href={`mailto:${contact.email}`}>
+                <Icon name="mail" />
+                Email
+              </a>
+            )}
+            {!archived && !editing && (
+              <button type="button" className="btn" onClick={() => setEditing(true)}>
+                <Icon name="edit" />
+                Edit
               </button>
             )}
-          </aside>
-        )}
+          </div>
+        </div>
+        <dl className="facts">
+          <div className="fact">
+            <dt>Email</dt>
+            <dd>{contact.email ?? '—'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Phone</dt>
+            <dd className="tabular">{contact.phone ?? '—'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Company</dt>
+            <dd>{contact.company ?? '—'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Assigned agent</dt>
+            <dd>{contact.assigned_agent?.name ?? 'Unassigned'}</dd>
+          </div>
+          <div className="fact">
+            <dt>Last interaction</dt>
+            <dd>{formatDateTime(contact.last_interaction_at)}</dd>
+          </div>
+          <div className="fact">
+            <dt>Customer since</dt>
+            <dd>{formatDate(contact.created_at)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {editing && (
+        <ContactForm
+          contact={contact}
+          submitLabel="Save changes"
+          onCancel={() => setEditing(false)}
+          onSubmit={async (values, version) => {
+            await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
+            setEditing(false)
+          }}
+        />
+      )}
+
+      <div className="detail-grid">
+        <div className="stack">
+          <AddInteractionForm contactId={contact.id} disabled={archived} onSaved={() => setTimelineKey((k) => k + 1)} />
+          {isTeamLead && (
+            <aside className="card stack-sm side-card" aria-label="Team lead actions">
+              <h3>Team lead</h3>
+              <p className="side-note">Reassigning takes effect at once: the current agent loses access on their next request.</p>
+              {!archived && <AssignAgentControl contact={contact} />}
+              {archived ? (
+                <button type="button" className="btn" disabled={restoreState.isLoading} onClick={() => restore(contact.id)}>
+                  {restoreState.isLoading ? 'Restoring…' : 'Restore contact'}
+                </button>
+              ) : (
+                <button type="button" className="btn btn-danger" onClick={() => setConfirmArchive(true)}>
+                  <Icon name="archive" />
+                  Archive contact
+                </button>
+              )}
+            </aside>
+          )}
+        </div>
+        <section className="card">
+          <InteractionTimeline key={timelineKey} contactId={contact.id} />
+        </section>
       </div>
 
       <ConfirmDialog

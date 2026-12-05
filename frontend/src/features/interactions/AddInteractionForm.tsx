@@ -3,6 +3,7 @@ import { toAppError, type AppError } from '../../api/errors'
 import { INTERACTION_TYPES, type InteractionType } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Icon, type IconName } from '../../components/Icon'
 import { newIdempotencyKey } from '../../lib/idempotency'
 import { selectCurrentUser } from '../auth/authSlice'
 import {
@@ -17,7 +18,8 @@ import {
 } from './interactionDraftsSlice'
 import { useCreateInteractionMutation } from './interactionsApi'
 
-const TYPE_LABEL: Record<InteractionType, string> = { phone: 'Phone call', email: 'Email', sms: 'SMS', chat: 'Chat' }
+const TYPE_LABEL: Record<InteractionType, string> = { phone: 'Call', email: 'Email', sms: 'SMS', chat: 'Chat' }
+const TYPE_ICON: Record<InteractionType, IconName> = { phone: 'phone', email: 'mail', sms: 'sms', chat: 'chat' }
 
 /**
  * A failure is "unconfirmed" when the server may have saved the interaction and only the
@@ -123,23 +125,25 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         <ErrorBanner error={appError ?? { status: 'UNKNOWN', code: 'unknown', message: draft.lastError, fieldErrors: {} }} title="Not saved." />
       )}
 
-      <div className="row">
-        <select
-          aria-label="Interaction type"
-          value={draft.type}
-          onChange={(e) => edit({ type: e.target.value as InteractionType })}
-          disabled={disabled || locked}
-        >
-          {INTERACTION_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {TYPE_LABEL[t]}
-            </option>
-          ))}
-        </select>
+      <div className="segmented" role="radiogroup" aria-label="Interaction type">
+        {INTERACTION_TYPES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="radio"
+            aria-checked={draft.type === t}
+            className="segment"
+            onClick={() => edit({ type: t })}
+            disabled={disabled || locked}
+          >
+            <Icon name={TYPE_ICON[t]} size={15} />
+            {TYPE_LABEL[t]}
+          </button>
+        ))}
       </div>
       <textarea
         aria-label="Note"
-        placeholder="What happened?"
+        placeholder="What happened? A line or two is enough."
         rows={3}
         maxLength={5000}
         value={draft.note}
@@ -148,7 +152,8 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
       />
       {noteError && <span className="field-error">{noteError}</span>}
       <div className="row-between">
-        <span className="muted small" aria-live="polite">
+        <span className={saved ? 'saved-note' : 'muted small'} aria-live="polite">
+          {saved && <Icon name="check" size={15} />}
           {saved === 'created' && 'Saved.'}
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
         </span>

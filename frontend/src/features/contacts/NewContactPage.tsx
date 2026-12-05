@@ -24,7 +24,11 @@ export function NewContactPage() {
 
   return (
     <div className="stack narrow">
-      <h1>New contact</h1>
+      <div className="page-head-text">
+        <span className="eyebrow">Contacts</span>
+        <h1>New contact</h1>
+        <p className="page-sub">{isTeamLead ? 'Choose who will own this customer, then fill in the details.' : 'New contacts you create are assigned to you.'}</p>
+      </div>
 
       {isTeamLead ? (
         <div className="card stack-sm">
@@ -51,9 +55,7 @@ export function NewContactPage() {
             </label>
           )}
         </div>
-      ) : (
-        <p className="muted">New contacts you create are assigned to you.</p>
-      )}
+      ) : null}
 
       {ownerReady ? (
         <ContactForm
@@ -66,7 +68,7 @@ export function NewContactPage() {
           }}
         />
       ) : (
-        <p className="muted">Choose who will own this contact to continue.</p>
+        <p className="muted">Choose an owner above to continue.</p>
       )}
     </div>
   )
