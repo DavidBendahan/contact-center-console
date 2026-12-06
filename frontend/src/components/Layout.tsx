@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { toAppError, type AppError } from '../api/errors'
 import { useAppDispatch, useAppSelector } from '../app/hooks'
 import { useLogoutMutation } from '../features/auth/authApi'
 import { selectCurrentUser } from '../features/auth/authSlice'
 import { agentChanged, selectContactFilters } from '../features/contacts/contactFiltersSlice'
+import { forgetList } from '../lib/listMemory'
+import { MOD_KEY } from '../lib/platform'
 import { Avatar } from './Avatar'
+import { CommandPalette } from './CommandPalette'
 import { ErrorBanner } from './ErrorBanner'
 import { Icon } from './Icon'
 import { ShortcutsDialog } from './ShortcutsDialog'
@@ -32,10 +35,19 @@ export function Layout() {
   // Phone only: the navigation folds into a menu under the app bar.
   const [menuOpen, setMenuOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const openShortcuts = useCallback(() => setShortcutsOpen(true), [])
 
-  // "?" opens the shortcuts sheet from anywhere (not while typing).
+  // Ctrl+K (Cmd+K on a Mac) opens the command palette from anywhere, even from a field.
+  // "?" opens the shortcuts sheet (not while typing).
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        e.preventDefault()
+        setShortcutsOpen(false)
+        setPaletteOpen((o) => !o)
+        return
+      }
       const t = e.target as HTMLElement
       if (e.key !== '?' || t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return
       e.preventDefault()
@@ -54,6 +66,7 @@ export function Layout() {
     setLogoutError(null)
     try {
       await logout().unwrap()
+      forgetList()
       // The session listener clears every cached response on a successful logout.
       navigate('/login', { replace: true })
     } catch (e) {
@@ -113,6 +126,20 @@ export function Layout() {
               </Link>
             )}
           </nav>
+
+          <button
+            type="button"
+            className="jump"
+            onClick={() => {
+              setMenuOpen(false)
+              setPaletteOpen(true)
+            }}
+            data-tip="Find any customer or action"
+          >
+            <Icon name="search" size={16} />
+            <span>Jump to…</span>
+            <kbd className="nav-kbd">{MOD_KEY} K</kbd>
+          </button>
 
           <div className="sidebar-tools">
             <ThemeToggle />
@@ -174,6 +201,7 @@ export function Layout() {
         <Outlet />
       </main>
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onShortcuts={openShortcuts} />
       <Toaster />
       <TooltipLayer />
     </div>

@@ -175,7 +175,7 @@ input[aria-invalid='true'] { border-color: var(--danger); }
 .status-seg.is-active .seg-share { color: var(--gold); }
 
 /* List panel */
-.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-m); overflow: hidden; box-shadow: var(--e1); }
+.panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-m); overflow: clip; box-shadow: var(--e1); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--rule); }
 .searchbox { flex: 1 1 300px; display: flex; flex-direction: row; align-items: center; gap: 8px; min-height: var(--ctl); padding: 0 8px 0 12px; border-radius: var(--r-s); background: var(--surface); border: 1px solid var(--border-2); color: var(--muted); font-weight: 400; }
 .searchbox:hover { border-color: #c3c9d6; }
@@ -680,9 +680,60 @@ input[aria-invalid='true'] { border-color: var(--danger); }
 :root[data-theme='dark'] .toast { border-color: #2c3757; background: #0f1528; }
 :root[data-theme='dark'] .theme-toggle.compact .theme-option[aria-checked='true'] .icon { color: var(--gold); }
 
+
+/* ---------- UX round 2 ---------- */
+/* Column headers stay in view while scrolling a long page */
+.table thead th { position: sticky; top: 0; z-index: 2; }
+
+/* Search matches */
+mark.hit { background: #ffe9b0; color: inherit; border-radius: 3px; padding: 0 1px; }
+:root[data-theme='dark'] mark.hit { background: rgba(226, 193, 126, 0.32); color: #fff; }
+
+/* Phone sort control says the current order */
+.sort-icon { width: auto; min-width: 44px; padding: 0 12px; display: inline-flex; gap: 6px; }
+.sort-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+/* Customer page: back, then previous / next from the list */
+.customer-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.pager-mini { display: inline-flex; align-items: center; gap: 2px; }
+.pager-mini .muted { margin-right: 6px; }
+.pager-mini .icon-btn { width: 32px; height: 32px; border: 1px solid var(--border); background: var(--card); color: var(--ink-2); }
+.pager-mini .icon-btn:hover { border-color: var(--hover-border); color: var(--ink); }
+.icon-btn.is-off { opacity: 0.35; pointer-events: none; }
+.rot-90 { transform: rotate(90deg); }
+.rot-270 { transform: rotate(270deg); }
+.chip[tabindex]:focus-visible { outline: 2px solid var(--gold-ink); outline-offset: 2px; }
+
+/* Sidebar: jump to anything */
+.jump { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid #232b4a; background: var(--night-2); color: var(--night-text); font: 500 13px Inter, sans-serif; cursor: pointer; text-align: left; }
+.jump:hover { color: #fff; border-color: #34406a; }
+.jump span { flex: 1; }
+.jump .nav-kbd { margin-left: 0; font-size: 10px; }
+
+/* Command palette */
+.dialog.palette { width: min(620px, calc(100vw - 24px)); padding: 0; margin-top: 12vh; overflow: hidden; background: var(--card); }
+.palette-input { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--rule); color: var(--muted); }
+.palette-input input { flex: 1; border: 0; background: transparent; min-height: 56px; padding: 0; font-size: 16px; color: var(--ink); }
+.palette-input input:focus { outline: none; }
+.palette-busy { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-2); border-top-color: var(--gold-ink); animation: spin 0.7s linear infinite; }
+.palette-list { list-style: none; margin: 0; padding: 6px 8px 8px; max-height: min(420px, 55vh); overflow-y: auto; }
+.palette-group { display: block; padding: 10px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--faint); }
+.palette-item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 10px; border-radius: var(--r-s); cursor: pointer; color: var(--ink); }
+.palette-item.is-active { background: var(--track); box-shadow: inset 3px 0 0 var(--gold-ink); }
+.palette-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; background: var(--soft); color: var(--ink-2); flex: none; }
+.palette-label { flex: 1; min-width: 0; font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-hint { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.palette-badge { flex: none; }
+.palette-empty { padding: 24px 10px; text-align: center; color: var(--muted); }
+.palette-foot { display: flex; gap: 18px; padding: 10px 16px; border-top: 1px solid var(--rule); font-size: 12px; color: var(--muted); background: var(--soft); }
+.palette-foot kbd { padding: 1px 5px; }
+@media (pointer: coarse) { .palette-foot { display: none; } }
+
 /* Keyboard hints mean nothing on a touch screen */
 @media (pointer: coarse) { .key-hint, .nav-kbd, .shortcuts-link, .btn-kbd { display: none; } }
 :root[data-theme='dark'] .row-link:hover, :root[data-theme='dark'] .row-link:hover .row-main strong { color: var(--ink); }
 
 /* Touch: every control at least 44 px (wins over the phone sizes above) */
 @media (pointer: coarse) { .btn-sm, .segment, .status-seg, .details-toggle, .status-trigger, .theme-option { min-height: 44px; } }
+
+.filters .sort-icon { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; }

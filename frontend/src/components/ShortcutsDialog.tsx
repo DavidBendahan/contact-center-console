@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react'
+import { MOD_KEY } from '../lib/platform'
 
 const KEYS: [string[], string][] = [
-  [['/'], 'Search contacts'],
+  [[MOD_KEY, 'K'], 'Jump to any customer or action'],
+  [['/'], 'Search the list'],
   [['N'], 'New contact'],
   [['J', '↓'], 'Next customer in the list'],
   [['K', '↑'], 'Previous customer'],
   [['Enter'], 'Open the selected customer'],
-  [['Ctrl', 'Enter'], 'Save the note you are writing'],
+  [['J', 'K'], 'On a customer: next / previous from your list'],
+  [[MOD_KEY, 'Enter'], 'Save the note you are writing'],
   [['Esc'], 'Close a menu or dialog'],
   [['?'], 'Show this list'],
 ]
@@ -17,8 +20,14 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   useEffect(() => {
     const d = ref.current
     if (!d) return
-    if (open && !d.open) d.showModal()
-    if (!open && d.open) d.close()
+    if (open && !d.open) {
+      if (typeof d.showModal === 'function') d.showModal()
+      else d.setAttribute('open', '')
+    }
+    if (!open && d.open) {
+      if (typeof d.close === 'function') d.close()
+      else d.removeAttribute('open')
+    }
   }, [open])
   return (
     <dialog ref={ref} className="dialog shortcuts" aria-labelledby="shortcuts-title" onClose={onClose} onClick={(e) => e.target === ref.current && onClose()}>
@@ -30,7 +39,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
             <dt>
               {keys.map((k, i) => (
                 <span key={k}>
-                  {i > 0 && <span className="shortcut-or">{keys.length === 2 && keys[0] === 'Ctrl' ? '+' : 'or'}</span>}
+                  {i > 0 && <span className="shortcut-or">{keys[0] === MOD_KEY ? '+' : keys[0] === 'J' && keys[1] === 'K' ? '/' : 'or'}</span>}
                   <kbd>{k}</kbd>
                 </span>
               ))}

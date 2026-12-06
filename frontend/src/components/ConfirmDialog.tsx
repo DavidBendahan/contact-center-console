@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 
 interface Props {
   open: boolean
@@ -16,6 +16,9 @@ interface Props {
 /** Built on <dialog>: focus trapping and Escape-to-close come from the browser. */
 export function ConfirmDialog({ open, title, body, confirmLabel, danger, busy, children, onConfirm, onCancel }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
+  // One id per dialog: two dialogs on a page must not share a title (screen readers would
+  // announce the wrong action).
+  const titleId = useId()
 
   useEffect(() => {
     const dialog = ref.current
@@ -31,8 +34,8 @@ export function ConfirmDialog({ open, title, body, confirmLabel, danger, busy, c
   }, [open])
 
   return (
-    <dialog ref={ref} className="dialog" onCancel={onCancel} aria-labelledby="confirm-title">
-      <h2 id="confirm-title">{title}</h2>
+    <dialog ref={ref} className="dialog" onCancel={onCancel} aria-labelledby={titleId}>
+      <h2 id={titleId}>{title}</h2>
       <p>{body}</p>
       {children}
       <div className="row-end">

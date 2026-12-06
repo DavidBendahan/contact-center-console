@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toAppError } from '../../api/errors'
 import { useAppSelector } from '../../app/hooks'
@@ -13,6 +13,8 @@ import { toast } from '../../lib/toast'
 import { Avatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
+import { forgetRecent, neighbours, rememberOpened, rememberRecent } from '../../lib/listMemory'
+import { useNow } from '../../lib/useNow'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
@@ -20,6 +22,81 @@ import { AssignAgentControl } from './AssignAgentControl'
 import { selectAccessRevoked } from './contactAccessSlice'
 import { ContactForm } from './ContactForm'
 import { useArchiveContactMutation, useGetContactQuery, useRestoreContactMutation, useUpdateContactMutation } from './contactsApi'
+
+/** Typing in a field must never trigger a shortcut. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+}
+
+/**
+ * Back to the list, plus previous / next customer from the page the agent came from, so a
+ * queue can be worked without going back each time. J and K do the same from the keyboard.
+ */
+function CustomerNav({ id }: { id: number }) {
+  const navigate = useNavigate()
+  const around = neighbours(id)
+  useEffect(() => {
+    if (!around) return
+    function go(to: number) {
+      rememberOpened(to)
+      navigate(`/contacts/${to}`)
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return
+      if (document.querySelector('.status-menu, dialog[open]')) return
+      if (e.key === 'j' && around?.next) go(around.next.id)
+      else if (e.key === 'k' && around?.prev) go(around.prev.id)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [around, navigate])
+
+  return (
+    <nav className="customer-nav" aria-label="Customer navigation">
+      <Link to="/contacts" className="back-link" onClick={() => rememberOpened(id)}>
+        ← Back to contacts
+      </Link>
+      {around && around.total > 1 && (
+        <span className="pager-mini">
+          <span className="muted small tabular">
+            {around.index + 1} of {around.total}
+          </span>
+          {around.prev ? (
+            <Link
+              to={`/contacts/${around.prev.id}`}
+              className="icon-btn"
+              aria-label={`Previous customer: ${around.prev.name}`}
+              data-tip={`Previous: ${around.prev.name} (K)`}
+              onClick={() => rememberOpened(around.prev!.id)}
+            >
+              <Icon name="chevron" size={16} className="rot-90" />
+            </Link>
+          ) : (
+            <span className="icon-btn is-off" aria-hidden="true">
+              <Icon name="chevron" size={16} className="rot-90" />
+            </span>
+          )}
+          {around.next ? (
+            <Link
+              to={`/contacts/${around.next.id}`}
+              className="icon-btn"
+              aria-label={`Next customer: ${around.next.name}`}
+              data-tip={`Next: ${around.next.name} (J)`}
+              onClick={() => rememberOpened(around.next!.id)}
+            >
+              <Icon name="chevron" size={16} className="rot-270" />
+            </Link>
+          ) : (
+            <span className="icon-btn is-off" aria-hidden="true">
+              <Icon name="chevron" size={16} className="rot-270" />
+            </span>
+          )}
+        </span>
+      )}
+    </nav>
+  )
+}
 
 export function ContactDetailPage() {
   const id = Number(useParams().id)
@@ -37,7 +114,7 @@ export function ContactDetailPage() {
   const [restore, restoreState] = useRestoreContactMutation()
   const [editing, setEditing] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
-  const [now] = useState(() => new Date())
+  const now = useNow()
   // Phone only: secondary facts fold away behind a Details button.
   const [showDetails, setShowDetails] = useState(false)
   // Bumped after each new interaction: remounts the timeline on its first page, because
@@ -49,6 +126,19 @@ export function ContactDetailPage() {
   // background refresh keeps the last loaded record on screen with a warning, so drafts and
   // forms below it are not torn down by a transient error.
   const accessDenied = loadError !== null && [401, 403, 404].includes(loadError.status as number)
+
+  // Opened customers show up under "Recent" in the command palette (Ctrl+K); one the server
+  // refuses leaves that list again.
+  const recentEntry = contact && !revoked ? { id: contact.id, name: contact.name, company: contact.company } : null
+  const recentKey = recentEntry ? `${recentEntry.id}|${recentEntry.name}|${recentEntry.company}` : ''
+  const meId = me?.id
+  const gone = revoked || accessDenied
+  useEffect(() => {
+    if (meId === undefined) return
+    if (gone) forgetRecent(meId, id)
+    else if (recentEntry) rememberRecent(meId, recentEntry)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meId, id, gone, recentKey])
 
   if (revoked) {
     return <UnavailableState error={loadError?.status === 404 ? loadError : toAppError({ status: 404, data: { message: 'This contact is no longer available to you.', code: 'not_found' } })} />
@@ -63,7 +153,7 @@ export function ContactDetailPage() {
 
   return (
     <div className="stack">
-      <Link to="/contacts" className="back-link">← Back to contacts</Link>
+      <CustomerNav id={contact.id} />
 
       {archived && (
         <div className="banner banner-warning">
@@ -152,13 +242,13 @@ export function ContactDetailPage() {
               <div className="fact more">
                 <dt>Last interaction</dt>
                 <dd>
-                  <LastContactChip iso={contact.last_interaction_at} now={now} />
+                  <LastContactChip iso={contact.last_interaction_at} now={now} status={contact.status} focusable />
                 </dd>
               </div>
               <div className="fact more">
                 <dt>Customer since</dt>
                 <dd>
-                  <DateChip iso={contact.created_at} label="Customer since" />
+                  <DateChip iso={contact.created_at} label="Customer since" focusable />
                 </dd>
               </div>
             </dl>

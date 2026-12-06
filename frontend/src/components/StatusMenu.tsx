@@ -81,8 +81,18 @@ export function StatusMenu({ contact, disabled = false }: Props) {
     if (status === contact.status) return
     setPending(status)
     try {
-      await update({ id: contact.id, status, version: contact.version }).unwrap()
-      toast({ title: `${contact.name} is now ${STATUS_LABEL[status].toLowerCase()}` })
+      const saved = await update({ id: contact.id, status, version: contact.version }).unwrap()
+      const before = contact.status
+      toast({
+        title: `${contact.name} is now ${STATUS_LABEL[status].toLowerCase()}`,
+        action: {
+          label: 'Undo',
+          // Undo is an ordinary edit with the version we just got back, so it cannot
+          // overwrite a change someone else made in the meantime.
+          onClick: () => void undo(saved.version, before, status),
+        },
+        duration: 7000,
+      })
     } catch (e) {
       const err = toAppError(e)
       if (err.code === 'edit_conflict') {
@@ -98,6 +108,22 @@ export function StatusMenu({ contact, disabled = false }: Props) {
       }
     } finally {
       setPending(null)
+    }
+  }
+
+  async function undo(version: number, back: ContactStatus, from: ContactStatus) {
+    try {
+      await update({ id: contact.id, status: back, version }).unwrap()
+      toast({ tone: 'info', title: `${contact.name} is back to ${STATUS_LABEL[back].toLowerCase()}` })
+    } catch (e) {
+      const err = toAppError(e)
+      toast({
+        tone: err.code === 'edit_conflict' ? 'warning' : 'error',
+        title: 'Could not undo',
+        body: err.code === 'edit_conflict' ? `Someone changed ${contact.name} after you set it to ${STATUS_LABEL[from].toLowerCase()}. Nothing was overwritten.` : err.message,
+        action: { label: 'Open', to: `/contacts/${contact.id}` },
+        duration: 8000,
+      })
     }
   }
 

@@ -201,10 +201,10 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
             Keep mine applies only your changes on top of theirs; then save again. Use theirs drops your changes.
           </p>
           <div className="row">
-            <button type="button" className="btn" onClick={keepMine}>
+            <button type="button" className="btn" onClick={keepMine} data-tip="Their version plus only the fields you changed. Nothing is saved until you press Save.">
               Keep mine
             </button>
-            <button type="button" className="btn btn-secondary" onClick={takeTheirs}>
+            <button type="button" className="btn btn-secondary" onClick={takeTheirs} data-tip="Throw away your edits and show their version">
               Use theirs
             </button>
           </div>

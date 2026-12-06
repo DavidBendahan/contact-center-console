@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { INTERACTION_TYPES, type InteractionType } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon, type IconName } from '../../components/Icon'
 import { newIdempotencyKey } from '../../lib/idempotency'
+import { MOD_KEY } from '../../lib/platform'
 import { selectCurrentUser } from '../auth/authSlice'
 import {
   attemptConfirmed,
@@ -64,6 +65,17 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
   const inFlight = draft.submitting !== null
   const locked = inFlight || draft.uncertain
   const appError = error ? toAppError(error) : null
+
+  // After a keyboard save the box is briefly disabled (which drops focus); put the cursor
+  // back so the agent can type the next note straight away.
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!locked && refocus.current) {
+      refocus.current = false
+      noteRef.current?.focus()
+    }
+  }, [locked])
 
   async function submit() {
     if (inFlight) return // a double click while in flight is ignored outright
@@ -142,6 +154,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         ))}
       </div>
       <textarea
+        ref={noteRef}
         aria-label="Note"
         placeholder="What happened? A line or two is enough."
         rows={3}
@@ -153,6 +166,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           // Ctrl + Enter (Cmd + Enter on a Mac) saves without reaching for the mouse.
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !inFlight && !draft.uncertain && draft.note.trim() !== '') {
             e.preventDefault()
+            refocus.current = true
             void submit()
           }
         }}
@@ -165,7 +179,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
           {!saved && !disabled && (
             <span className="key-hint" data-tip="Save without the mouse">
-              <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
+              <kbd>{MOD_KEY}</kbd> + <kbd>Enter</kbd>
             </span>
           )}
         </span>

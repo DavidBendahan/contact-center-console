@@ -21,6 +21,14 @@ const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string }[
   { value: 'created_at:asc', label: 'Oldest first' },
 ]
 
+/** On a phone the sort control is small, so it says the current order in a word or two. */
+const SHORT_SORT: Record<string, string> = {
+  'last_interaction_at:desc': 'Recent',
+  'last_interaction_at:asc': 'Quiet first',
+  'created_at:desc': 'Newest',
+  'created_at:asc': 'Oldest',
+}
+
 /** Status is chosen with the tiles above the table (ContactsListPage). */
 export function ContactFilters() {
   const dispatch = useAppDispatch()
@@ -83,8 +91,9 @@ export function ContactFilters() {
         </select>
       )}
 
-      <label className={isPhone ? 'sort-icon' : 'sort-plain'} title="Sort">
+      <label className={isPhone ? 'sort-icon' : 'sort-plain'} title="Sort order">
         {isPhone && <Icon name="sort" size={18} />}
+        {isPhone && <span className="sort-label">{SHORT_SORT[`${filters.sort}:${filters.direction}`]}</span>}
         <select
           aria-label="Sort"
           value={`${filters.sort}:${filters.direction}`}

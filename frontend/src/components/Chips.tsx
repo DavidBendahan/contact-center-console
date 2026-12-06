@@ -1,3 +1,4 @@
+import type { ContactStatus } from '../api/types'
 import { formatDate, formatDateTime, formatRelative } from '../lib/format'
 import { Icon } from './Icon'
 
@@ -21,23 +22,38 @@ const RECENCY_TIP = {
   never: 'No interaction logged yet',
 }
 
-/** Last interaction as a chip: relative time, coloured by how fresh it is; exact time on hover. */
-export function LastContactChip({ iso, now }: { iso: string | null; now: Date }) {
-  const r = recency(iso, now)
+interface ChipProps {
+  /** On the customer page the chips take keyboard focus, so the exact time is reachable without a mouse. */
+  focusable?: boolean
+}
+
+/**
+ * Last interaction as a chip: relative time, coloured by how fresh it is; exact time on hover
+ * or focus. A resolved customer needs nothing, so its age stays neutral (no follow-up nudge).
+ */
+export function LastContactChip({ iso, now, status, focusable }: ChipProps & { iso: string | null; now: Date; status?: ContactStatus }) {
+  let r = recency(iso, now)
+  let meaning = RECENCY_TIP[r]
+  if (status === 'resolved' && (r === 'quiet' || r === 'old')) {
+    r = 'old'
+    meaning = 'Resolved, so no follow-up needed'
+  }
+  const tip = iso ? `${formatDateTime(iso)} · ${meaning}` : RECENCY_TIP.never
   return (
-    <span className={`chip chip-${r}`} data-tip={iso ? `${formatDateTime(iso)} · ${RECENCY_TIP[r]}` : RECENCY_TIP.never}>
+    <span className={`chip chip-${r}`} data-tip={tip} aria-label={`Last interaction ${formatRelative(iso, now)}. ${tip}`} tabIndex={focusable ? 0 : undefined} role="img">
       <Icon name="clock" size={13} />
-      {formatRelative(iso, now)}
+      <span aria-hidden="true">{formatRelative(iso, now)}</span>
     </span>
   )
 }
 
-/** A calendar date as a chip; the full date and time on hover. */
-export function DateChip({ iso, label }: { iso: string | null; label: string }) {
+/** A calendar date as a chip; the full date and time on hover or focus. */
+export function DateChip({ iso, label, focusable }: ChipProps & { iso: string | null; label: string }) {
+  const tip = iso ? `${label}: ${formatDateTime(iso)}` : label
   return (
-    <span className="chip chip-plain" data-tip={iso ? `${label}: ${formatDateTime(iso)}` : label}>
+    <span className="chip chip-plain" data-tip={tip} aria-label={tip} tabIndex={focusable ? 0 : undefined} role="img">
       <Icon name="calendar" size={13} />
-      {formatDate(iso)}
+      <span aria-hidden="true">{formatDate(iso)}</span>
     </span>
   )
 }
