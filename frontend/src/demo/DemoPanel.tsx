@@ -6,7 +6,7 @@ import { Icon } from '../components/Icon'
 import { selectCurrentUser, selectIsTeamLead } from '../features/auth/authSlice'
 import { PHONE_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
-import { dropDraft, getDraft, putDraft, type FormDraft } from '../lib/formDrafts'
+import { giveAllBack, giveBack, setAside } from '../lib/formDrafts'
 
 export const DEMO_GUIDE_EVENT = 'demo-guide:open'
 const DEMO_CUSTOMER = 583 // Orlo Rice: an agent's customer with a full history
@@ -74,27 +74,39 @@ function closeEditDialog() {
   giveDraftBack()
 }
 
-let conflictPlayed = false
+// Whether the tour's colleague edit is still in the demo data (in sessionStorage, so a
+// refresh in the middle of the tour can still undo it).
+const PLAYED = 'ccc-tour-colleague'
+function setPlayed(on: boolean) {
+  try {
+    if (on) sessionStorage.setItem(PLAYED, '1')
+    else sessionStorage.removeItem(PLAYED)
+  } catch {
+    // ignore
+  }
+}
+function played(): boolean {
+  try {
+    return sessionStorage.getItem(PLAYED) === '1'
+  } catch {
+    return false
+  }
+}
 let tourUserId: number | undefined
-/** A draft of the visitor's own, set aside while the tour stages its edit, then given back. */
-let stashed: { key: string; draft: FormDraft } | null = null
 const editKey = () => `edit:${tourUserId}:${DEMO_CUSTOMER}`
 
+/** The visitor's own draft for the demo customer comes back once the staged edit is gone. */
 function giveDraftBack() {
-  if (!stashed) return
-  const { key, draft } = stashed
-  stashed = null
-  // After the dialog has closed (a discard drops the staged draft first).
-  window.setTimeout(() => putDraft(key, draft), 200)
+  const key = editKey()
+  // After the dialog has closed (a discard runs first).
+  window.setTimeout(() => giveBack(key), 200)
 }
 
 /** The edit conflict, played out: Noa edits, a colleague saves first, Noa saves. */
 async function playConflict() {
-  const own = getDraft(editKey())
-  if (own && !stashed) {
-    stashed = { key: editKey(), draft: own }
-    dropDraft(editKey())
-  }
+  // The staged edit must neither show nor overwrite a draft of the visitor's own (it is kept
+  // in its own slot, refresh-proof, until the tour is done with the form).
+  setAside(editKey())
   const edit = await waitFor('.identity-actions button[aria-pressed]')
   if (edit && edit.getAttribute('aria-pressed') !== 'true') edit.click()
   await waitFor('form label select')
@@ -106,7 +118,7 @@ async function playConflict() {
   }
   await wait(500)
   simulateColleagueEdit(DEMO_CUSTOMER)
-  conflictPlayed = true
+  setPlayed(true)
   await wait(400)
   const save = [...document.querySelectorAll<HTMLButtonElement>('form button[type="submit"]')].find((b) => /save/i.test(b.textContent ?? ''))
   save?.click()
@@ -237,6 +249,14 @@ export function DemoPanel() {
   useEffect(() => {
     tourUserId = me?.id
   }, [me])
+  // A refresh in the middle of the tour: the visitor's draft goes back where it was.
+  useEffect(() => {
+    giveAllBack()
+    if (played()) {
+      simulateColleagueEdit(DEMO_CUSTOMER) // undo the colleague's staged rename
+      setPlayed(false)
+    }
+  }, [])
   const isPhone = useMediaQuery(PHONE_QUERY)
 
   const start = useCallback(() => setStep(0), [])
@@ -302,10 +322,10 @@ export function DemoPanel() {
     closing.current = true
     setStep(null)
     // Leave the demo as it was: no edit dialog left open, Orlo Rice's company back as before.
-    if (conflictPlayed) {
+    if (played()) {
       closeEditDialog()
       simulateColleagueEdit(DEMO_CUSTOMER)
-      conflictPlayed = false
+      setPlayed(false)
     }
   }, [])
   const next = useCallback(() => {
@@ -318,7 +338,7 @@ export function DemoPanel() {
     if (!current?.doneWhen || busy) return
     const timer = window.setInterval(() => {
       if (current.doneWhen?.()) {
-        conflictPlayed = false // their own save: nothing to restore
+        setPlayed(false) // their own save: nothing to restore
         giveDraftBack()
         setStep((s) => (s === null ? null : s + 1))
       }
