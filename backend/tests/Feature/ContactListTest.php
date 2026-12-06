@@ -121,6 +121,17 @@ class ContactListTest extends TestCase
         $this->assertSame([$resolved->id, $new->id, $active->id, $pending->id], $asc); // same rank: id breaks the tie
     }
 
+    /** status_rank comes from a CASE in a migration: a new status would silently sort as the last one. */
+    public function test_every_status_has_its_own_rank(): void
+    {
+        $ranks = [];
+        foreach (\App\Enums\ContactStatus::cases() as $status) {
+            $contact = Contact::factory()->create(['status' => $status]);
+            $ranks[$status->value] = (int) DB::table('contacts')->where('id', $contact->id)->value('status_rank');
+        }
+        $this->assertSame(['new' => 1, 'active' => 2, 'pending' => 3, 'resolved' => 4], $ranks);
+    }
+
     public function test_sort_by_name_is_alphabetical(): void
     {
         $this->actingAsTeamLead();
@@ -168,6 +179,44 @@ class ContactListTest extends TestCase
         $this->getJson('/api/contacts?sort=last_interaction_at&per_page=1&cursor='.urlencode($cursor))
             ->assertStatus(422)->assertJsonValidationErrors('cursor');
         $this->getJson('/api/contacts?cursor=garbage')->assertStatus(422)->assertJsonValidationErrors('cursor');
+    }
+
+    /**
+     * Sort by name puts the customer's name in the cursor. A 255-letter Hebrew name (the
+     * column maximum, 2 bytes a letter in UTF-8) must still produce a cursor the API accepts.
+     */
+    public function test_sort_by_name_pages_past_a_maximum_length_non_latin_name(): void
+    {
+        $this->actingAsTeamLead();
+        $long = Contact::factory()->create(['name' => str_repeat('ש', 255)]);
+        $after = Contact::factory()->create(['name' => str_repeat('ת', 10)]);
+
+        $first = $this->getJson('/api/contacts?sort=name&direction=asc&per_page=1&search='.urlencode('ש'))->assertOk();
+        $this->assertSame([$long->id], array_column($first->json('data'), 'id'));
+
+        $all = $this->getJson('/api/contacts?sort=name&direction=asc&per_page=1')->assertOk();
+        $cursor = (string) $all->json('meta.next_cursor');
+        $seen = array_column($all->json('data'), 'id');
+        while ($cursor !== '') {
+            $page = $this->getJson('/api/contacts?sort=name&direction=asc&per_page=1&cursor='.urlencode($cursor))->assertOk();
+            $seen = [...$seen, ...array_column($page->json('data'), 'id')];
+            $cursor = (string) $page->json('meta.next_cursor');
+        }
+        $this->assertSame([$long->id, $after->id], $seen);
+    }
+
+    public function test_a_cursor_whose_value_does_not_fit_its_sort_is_rejected(): void
+    {
+        $this->actingAsTeamLead();
+        Contact::factory()->count(2)->create();
+        $forge = fn (string $sort, ?string $value) => rtrim(strtr(base64_encode((string) json_encode(['s' => $sort, 'd' => 'asc', 'v' => $value, 'id' => 1])), '+/', '-_'), '=');
+
+        foreach ([['status', '9'], ['status', '1 OR 1=1'], ['name', str_repeat('a', 256)], ['name', "a\0b"], ['created_at', '2026-13-40 00:00:00']] as [$sort, $value]) {
+            $this->getJson("/api/contacts?sort={$sort}&direction=asc&cursor=".urlencode($forge($sort, $value)))
+                ->assertStatus(422)->assertJsonValidationErrors('cursor');
+        }
+        // The same forge with a valid value is accepted, so the rejections above are about the value.
+        $this->getJson('/api/contacts?sort=status&direction=asc&cursor='.urlencode($forge('status', '2')))->assertOk();
     }
 
     public function test_status_counts_respect_scope_and_filters(): void

@@ -151,6 +151,7 @@ export function ContactFilters() {
         <button
           type="button"
           className="btn-link clear-filters"
+          data-tip="Search, status and last contact. The agent stays."
           style={filters.status || filters.contacted || filters.search ? undefined : { visibility: 'hidden' }}
           tabIndex={filters.status || filters.contacted || filters.search ? undefined : -1}
           onClick={() => {

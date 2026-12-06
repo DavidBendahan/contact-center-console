@@ -23,7 +23,10 @@ final readonly class KeysetCursor
 
     public function encode(): string
     {
-        $json = json_encode(['s' => $this->sort, 'd' => $this->direction, 'v' => $this->value, 'id' => $this->id], JSON_THROW_ON_ERROR);
+        // Unescaped UTF-8 keeps a name-sort cursor short: a 255-letter name is at most 1,020
+        // bytes (4 per letter), so the token stays under ListContactsRequest's 1,500 cap. With
+        // \uXXXX escapes a long Hebrew or Arabic name would exceed it and the next page 422.
+        $json = json_encode(['s' => $this->sort, 'd' => $this->direction, 'v' => $this->value, 'id' => $this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
     }

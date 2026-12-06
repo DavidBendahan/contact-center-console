@@ -55,7 +55,8 @@ return new class extends Migration
             $table->index(['archived_at', 'last_interaction_at', 'id'], 'contacts_recent_idx');
             $table->index(['archived_at', 'created_at', 'id'], 'contacts_created_idx');
             //
-            // Not indexed on purpose: name/email/company/phone. Search is a substring match
+            // Not indexed here: name/email/company/phone (name got sort indexes later, in
+            // 2026_12_06_000100). Search is a substring match
             // (LIKE '%term%'), which a B-tree cannot serve. See ARCHITECTURE 2 for the plan.
         });
     }

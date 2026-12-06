@@ -24,6 +24,7 @@
 
 use App\Models\Contact;
 use App\Models\User;
+use App\Http\Requests\ListContactsRequest;
 use App\Services\ContactListQuery;
 use App\Services\ContactStats;
 use App\Support\KeysetCursor;
@@ -90,9 +91,9 @@ function measure(string $sql): array
     return ['median_ms' => $times[intdiv(RUNS, 2)], 'explain' => $explain];
 }
 
-$page = fn (User $user, array $filters, string $sort = 'last_interaction_at', ?string $cursor = null) => KeysetPaginator::paginate(
+$page = fn (User $user, array $filters, string $sort = 'last_interaction_at', ?string $cursor = null, string $direction = 'desc') => KeysetPaginator::paginate(
     query: $list->build($user, $filters)->with('assignedAgent:id,name'),
-    sortColumn: $sort, direction: 'desc', perPage: 25, cursorToken: $cursor, cursorSortName: $sort,
+    sortColumn: ListContactsRequest::SORT_COLUMNS[$sort] ?? $sort, direction: $direction, perPage: 25, cursorToken: $cursor, cursorSortName: $sort,
 );
 
 // The row at depth 200,000 in (created_at desc, id desc): a deep keyset page starts after it.
@@ -105,6 +106,12 @@ $scenarios = [
     'Agent + status=pending, first page' => capture(fn () => $page($agent, ['status' => 'pending'])),
     'Team lead + status=pending, first page' => capture(fn () => $page($lead, ['status' => 'pending'])),
     'Team lead, keyset page at depth 200,000 (created_at)' => capture(fn () => $page($lead, [], 'created_at', $deepCursor)),
+    // Added on ui-redesign: the status and name sorts and the last-contact filter.
+    'Team lead, first page, sort by status' => capture(fn () => $page($lead, [], 'status', null, 'asc')),
+    'Agent, first page, sort by status' => capture(fn () => $page($agent, [], 'status', null, 'asc')),
+    'Team lead, first page, sort by name' => capture(fn () => $page($lead, [], 'name', null, 'asc')),
+    'Agent, first page, sort by name' => capture(fn () => $page($agent, [], 'name', null, 'asc')),
+    'Agent + last contact quiet (2+ weeks), first page' => capture(fn () => $page($agent, ['contacted' => 'quiet'])),
     'Team lead, search with no match (worst case)' => capture(fn () => $page($lead, ['search' => 'no-such-contact-zz'])),
     'Agent, search with no match' => capture(fn () => $page($agent, ['search' => 'no-such-contact-zz'])),
     'Team lead, status counts (no filter)' => capture(fn () => app(ContactStats::class)->forUser($lead, [])),

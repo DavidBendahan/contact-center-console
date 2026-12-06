@@ -1,0 +1,151 @@
+## Team lead, first page, most recent interaction
+
+select * from `contacts` where `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=14026 rows=26) (actual time=1.68..1.69 rows=26 loops=1)
+    -> Filter: (contacts.archived_at is null)  (cost=14026 rows=124142) (actual time=0.0942..0.1 rows=26 loops=1)
+        -> Index lookup on contacts using contacts_recent_idx (archived_at=NULL) (reverse)  (cost=14026 rows=124142) (actual time=0.0887..0.0931 rows=26 loops=1)
+
+
+## Agent, first page, most recent interaction
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=10123 rows=26) (actual time=0.083..0.0907 rows=26 loops=1)
+    -> Filter: ((contacts.archived_at is null) and (contacts.archived_at is null))  (cost=10123 rows=85112) (actual time=0.0825..0.0886 rows=26 loops=1)
+        -> Index lookup on contacts using contacts_agent_recent_idx (assigned_agent_id=2, archived_at=NULL) (reverse)  (cost=10123 rows=85112) (actual time=0.0811..0.0851 rows=26 loops=1)
+
+
+## Agent + status=pending, first page
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `status` = 'pending' and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=3740 rows=26) (actual time=2.53..2.76 rows=26 loops=1)
+    -> Filter: ((contacts.archived_at is null) and (contacts.`status` = 'pending') and (contacts.archived_at is null))  (cost=3740 rows=21278) (actual time=2.53..2.76 rows=26 loops=1)
+        -> Index lookup on contacts using contacts_agent_recent_idx (assigned_agent_id=2, archived_at=NULL) (reverse)  (cost=3740 rows=85112) (actual time=0.0601..0.282 rows=130 loops=1)
+
+
+## Team lead + status=pending, first page
+
+select * from `contacts` where `status` = 'pending' and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=11706 rows=26) (actual time=0.0727..0.0799 rows=26 loops=1)
+    -> Filter: (contacts.archived_at is null)  (cost=11706 rows=100944) (actual time=0.0722..0.0778 rows=26 loops=1)
+        -> Index lookup on contacts using contacts_status_recent_idx (status='pending', archived_at=NULL) (reverse)  (cost=11706 rows=100944) (actual time=0.0716..0.0754 rows=26 loops=1)
+
+
+## Team lead, keyset page at depth 200,000 (created_at)
+
+select * from `contacts` where (`contacts`.`created_at` < '2024-07-16 01:54:28' or (`contacts`.`created_at` = '2024-07-16 01:54:28' and `contacts`.`id` < 205128) or `contacts`.`created_at` is null) and `contacts`.`archived_at` is null order by `contacts`.`created_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=24281 rows=26) (actual time=0.0944..0.0995 rows=26 loops=1)
+    -> Index range scan on contacts using contacts_created_idx over (archived_at = NULL AND NULL <= created_at < '2024-07-16 01:54:28') OR (archived_at = NULL AND created_at = '2024-07-16 01:54:28' AND id < 205128) (reverse), with index condition: (((contacts.created_at < TIMESTAMP'2024-07-16 01:54:28') or ((contacts.created_at = TIMESTAMP'2024-07-16 01:54:28') and (contacts.id < 205128)) or (contacts.created_at is null)) and (contacts.archived_at is null))  (cost=24281 rows=104741) (actual time=0.0933..0.0968 rows=26 loops=1)
+
+
+## Team lead, first page, sort by status
+
+select * from `contacts` where `contacts`.`archived_at` is null order by `contacts`.`status_rank` asc, `contacts`.`id` asc limit 26
+
+-> Limit: 26 row(s)  (cost=14026 rows=26) (actual time=0.0654..0.0859 rows=26 loops=1)
+    -> Index lookup on contacts using contacts_status_rank_idx (archived_at=NULL), with index condition: (contacts.archived_at is null)  (cost=14026 rows=124142) (actual time=0.0649..0.0837 rows=26 loops=1)
+
+
+## Agent, first page, sort by status
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `contacts`.`archived_at` is null order by `contacts`.`status_rank` asc, `contacts`.`id` asc limit 26
+
+-> Limit: 26 row(s)  (cost=10123 rows=26) (actual time=0.0516..0.0568 rows=26 loops=1)
+    -> Index lookup on contacts using contacts_agent_status_idx (assigned_agent_id=2, archived_at=NULL), with index condition: ((contacts.archived_at is null) and (contacts.archived_at is null))  (cost=10123 rows=85112) (actual time=0.0513..0.0549 rows=26 loops=1)
+
+
+## Team lead, first page, sort by name
+
+select * from `contacts` where `contacts`.`archived_at` is null order by `contacts`.`name` asc, `contacts`.`id` asc limit 26
+
+-> Limit: 26 row(s)  (cost=14026 rows=26) (actual time=0.0691..0.0744 rows=26 loops=1)
+    -> Index lookup on contacts using contacts_name_idx (archived_at=NULL), with index condition: (contacts.archived_at is null)  (cost=14026 rows=124142) (actual time=0.0688..0.0725 rows=26 loops=1)
+
+
+## Agent, first page, sort by name
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `contacts`.`archived_at` is null order by `contacts`.`name` asc, `contacts`.`id` asc limit 26
+
+-> Limit: 26 row(s)  (cost=10123 rows=26) (actual time=0.0518..0.0566 rows=26 loops=1)
+    -> Index lookup on contacts using contacts_agent_name_idx (assigned_agent_id=2, archived_at=NULL), with index condition: ((contacts.archived_at is null) and (contacts.archived_at is null))  (cost=10123 rows=85112) (actual time=0.0514..0.0547 rows=26 loops=1)
+
+
+## Agent + last contact quiet (2+ weeks), first page
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `last_interaction_at` < '2026-11-22 21:48:19' and `status` != 'resolved' and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=17452 rows=26) (actual time=0.0863..0.0966 rows=26 loops=1)
+    -> Filter: (contacts.`status` <> 'resolved')  (cost=17452 rows=53406) (actual time=0.0859..0.0946 rows=26 loops=1)
+        -> Index range scan on contacts using contacts_agent_recent_idx over (assigned_agent_id = 2 AND archived_at = NULL AND NULL < last_interaction_at < '2026-11-22 21:48:19') (reverse), with index condition: ((contacts.assigned_agent_id = 2) and (contacts.archived_at is null) and (contacts.last_interaction_at < TIMESTAMP'2026-11-22 21:48:19') and (contacts.archived_at is null))  (cost=17452 rows=71208) (actual time=0.0842..0.089 rows=33 loops=1)
+
+
+## Team lead, search with no match (worst case)
+
+select * from `contacts` where (`name` like '%no-such-contact-zz%' or `email` like '%no-such-contact-zz%' or `company` like '%no-such-contact-zz%') and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=5307 rows=26) (actual time=645..645 rows=0 loops=1)
+    -> Filter: (((contacts.`name` like '%no-such-contact-zz%') or (contacts.email like '%no-such-contact-zz%') or (contacts.company like '%no-such-contact-zz%')) and (contacts.archived_at is null))  (cost=5307 rows=36950) (actual time=645..645 rows=0 loops=1)
+        -> Index lookup on contacts using contacts_recent_idx (archived_at=NULL) (reverse)  (cost=5307 rows=124142) (actual time=0.0985..518 rows=250600 loops=1)
+
+
+## Agent, search with no match
+
+select * from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and (`name` like '%no-such-contact-zz%' or `email` like '%no-such-contact-zz%' or `company` like '%no-such-contact-zz%') and `contacts`.`archived_at` is null order by `contacts`.`last_interaction_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (cost=4145 rows=26) (actual time=118..118 rows=0 loops=1)
+    -> Filter: ((contacts.archived_at is null) and ((contacts.`name` like '%no-such-contact-zz%') or (contacts.email like '%no-such-contact-zz%') or (contacts.company like '%no-such-contact-zz%')) and (contacts.archived_at is null))  (cost=4145 rows=25333) (actual time=118..118 rows=0 loops=1)
+        -> Index lookup on contacts using contacts_agent_recent_idx (assigned_agent_id=2, archived_at=NULL) (reverse)  (cost=4145 rows=85112) (actual time=0.094..93.4 rows=50125 loops=1)
+
+
+## Team lead, status counts (no filter)
+
+select `status`, COUNT(*) as aggregate from `contacts` where `contacts`.`archived_at` is null group by `status`
+
+-> Table scan on <temporary>  (actual time=564..564 rows=4 loops=1)
+    -> Aggregate using temporary table  (actual time=564..564 rows=4 loops=1)
+        -> Index lookup on contacts using contacts_recent_idx (archived_at=NULL), with index condition: (contacts.archived_at is null)  (cost=14026 rows=124142) (actual time=0.0731..459 rows=250600 loops=1)
+
+
+## Agent, status counts
+
+select `status`, COUNT(*) as aggregate from `contacts` where `assigned_agent_id` = 2 and `archived_at` is null and `contacts`.`archived_at` is null group by `status`
+
+-> Table scan on <temporary>  (actual time=123..123 rows=4 loops=1)
+    -> Aggregate using temporary table  (actual time=123..123 rows=4 loops=1)
+        -> Index lookup on contacts using contacts_agent_created_idx (assigned_agent_id=2, archived_at=NULL), with index condition: ((contacts.archived_at is null) and (contacts.archived_at is null))  (cost=10123 rows=85112) (actual time=0.109..101 rows=50125 loops=1)
+
+
+## Timeline, first page of the busiest contact
+
+select * from `interactions` where `interactions`.`contact_id` = 247263 and `interactions`.`contact_id` is not null and `contact_id` in (select `id` from `contacts` where `assigned_agent_id` = 5 and `archived_at` is null and `contacts`.`id` = 247263) order by `interactions`.`occurred_at` desc, `interactions`.`id` desc limit 21
+
+-> Limit: 21 row(s)  (cost=26.4 rows=21) (actual time=0.00634..0.0374 rows=21 loops=1)
+    -> Index lookup on interactions using interactions_contact_timeline_idx (contact_id=247263) (reverse)  (cost=26.4 rows=24) (actual time=0.00558..0.0352 rows=21 loops=1)
+
+
+## NAIVE: OFFSET 200,000 (created_at)
+
+select * from `contacts` where `archived_at` is null order by `created_at` desc, `id` desc limit 26 offset 200000
+
+-> Limit/Offset: 26/200000 row(s)  (cost=14026 rows=0) (actual time=424..424 rows=26 loops=1)
+    -> Filter: (contacts.archived_at is null)  (cost=14026 rows=124142) (actual time=0.106..416 rows=200026 loops=1)
+        -> Index lookup on contacts using contacts_created_idx (archived_at=NULL) (reverse)  (cost=14026 rows=124142) (actual time=0.105..401 rows=200026 loops=1)
+
+
+## NAIVE: sort by MAX(interactions.occurred_at)
+
+select `contacts`.*, max(`interactions`.`occurred_at`) as `last_at` from `contacts` left join `interactions` on `interactions`.`contact_id` = `contacts`.`id` where `contacts`.`archived_at` is null group by `contacts`.`id` order by `last_at` desc, `contacts`.`id` desc limit 26
+
+-> Limit: 26 row(s)  (actual time=15977..15977 rows=26 loops=1)
+    -> Sort: last_at DESC, contacts.id DESC, limit input to 26 row(s) per chunk  (actual time=15977..15977 rows=26 loops=1)
+        -> Table scan on <temporary>  (actual time=15814..15935 rows=250600 loops=1)
+            -> Aggregate using temporary table  (actual time=15814..15814 rows=250600 loops=1)
+                -> Nested loop left join  (cost=171419 rows=958230) (actual time=0.188..5999 rows=2.01e+6 loops=1)
+                    -> Index lookup on contacts using contacts_recent_idx (archived_at=NULL), with index condition: (contacts.archived_at is null)  (cost=14240 rows=124142) (actual time=0.108..1271 rows=250600 loops=1)
+                    -> Covering index lookup on interactions using interactions_contact_timeline_idx (contact_id=contacts.id)  (cost=0.494 rows=7.72) (actual time=0.0167..0.018 rows=8 loops=250600)
+
+

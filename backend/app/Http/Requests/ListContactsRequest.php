@@ -12,7 +12,7 @@ class ListContactsRequest extends FormRequest
     public const SORTS = ['created_at', 'last_interaction_at', 'status', 'name'];
 
     /** The column each sort seeks on. "status" uses the workflow order, not the alphabet. */
-    private const SORT_COLUMNS = ['created_at' => 'created_at', 'last_interaction_at' => 'last_interaction_at', 'status' => 'status_rank', 'name' => 'name'];
+    public const SORT_COLUMNS = ['created_at' => 'created_at', 'last_interaction_at' => 'last_interaction_at', 'status' => 'status_rank', 'name' => 'name'];
 
     /** Last-contact filter: today, within a week, quiet for two weeks or more, never. */
     public const CONTACTED = ['today', 'week', 'quiet', 'never'];
@@ -37,7 +37,7 @@ class ListContactsRequest extends FormRequest
             'sort' => ['nullable', Rule::in(self::SORTS)],
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'cursor' => ['nullable', 'string', 'max:500'],
+            'cursor' => ['nullable', 'string', 'max:1500'], // see KeysetCursor::encode()
             'archived' => ['nullable', 'boolean'],
             'contacted' => ['nullable', Rule::in(self::CONTACTED)],
         ];
