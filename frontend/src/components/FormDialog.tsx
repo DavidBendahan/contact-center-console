@@ -43,8 +43,16 @@ export function FormDialog({ open, onClose, onDiscard, title, dirty = false, chi
       ref={ref}
       className="dialog form-dialog"
       aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        // Esc is handled here, before the browser turns it into a close request (Chrome
+        // stops letting a dialog refuse a second Esc in a row).
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          requestClose()
+        }
+      }}
       onCancel={(e) => {
-        // Esc: the browser would close the dialog; decide ourselves.
         e.preventDefault()
         requestClose()
       }}

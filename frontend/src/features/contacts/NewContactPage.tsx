@@ -9,7 +9,7 @@ import { FormDialog } from '../../components/FormDialog'
 import { toast } from '../../lib/toast'
 import { NEW_CONTACT_EVENT, openNewContact } from '../../lib/newContact'
 import { dropDraft } from '../../lib/formDrafts'
-import { selectIsTeamLead } from '../auth/authSlice'
+import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
 import { ContactForm, type FormValues } from './ContactForm'
 import { useCreateContactMutation } from './contactsApi'
@@ -19,6 +19,7 @@ type Owner = { kind: 'unchosen' } | { kind: 'unassigned' } | { kind: 'agent'; id
 /** The new-contact form, shown in a dialog over the list (NewContactDialog). */
 export function NewContactForm({ onCreated, onCancel, onDirtyChange }: { onCreated: (created: Contact) => void; onCancel: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const isTeamLead = useAppSelector(selectIsTeamLead)
+  const userId = useAppSelector(selectCurrentUser)?.id
   const agents = useListAgentsQuery(undefined, { skip: !isTeamLead })
   const [createContact] = useCreateContactMutation()
   // A team lead chooses the owner on purpose. "Unassigned" is a real choice, never the
@@ -63,7 +64,7 @@ export function NewContactForm({ onCreated, onCancel, onDirtyChange }: { onCreat
       {ownerReady ? (
         <ContactForm
           bare
-          draftKey="new"
+          draftKey={`new:${userId}`}
           onDirtyChange={onDirtyChange}
           submitLabel="Create contact"
           onCancel={onCancel}
@@ -86,6 +87,7 @@ export function NewContactForm({ onCreated, onCancel, onDirtyChange }: { onCreat
  * it and you are exactly where you were. After saving, a toast offers to open the customer.
  */
 export function NewContactDialog() {
+  const me = useAppSelector(selectCurrentUser)
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   // A fresh form every time it opens.
@@ -106,7 +108,7 @@ export function NewContactDialog() {
     setDirty(false)
   }
   return (
-    <FormDialog open={open} onClose={close} onDiscard={() => dropDraft('new')} title="New contact" dirty={dirty}>
+    <FormDialog open={open} onClose={close} onDiscard={() => dropDraft(`new:${me?.id}`)} title="New contact" dirty={dirty}>
       <NewContactForm
         key={round}
         onDirtyChange={setDirty}

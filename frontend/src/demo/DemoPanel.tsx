@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppSelector } from '../app/hooks'
 import { Icon } from '../components/Icon'
-import { selectIsTeamLead } from '../features/auth/authSlice'
+import { selectCurrentUser, selectIsTeamLead } from '../features/auth/authSlice'
 import { PHONE_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
+import { dropDraft, getDraft, putDraft, type FormDraft } from '../lib/formDrafts'
 
 export const DEMO_GUIDE_EVENT = 'demo-guide:open'
 const DEMO_CUSTOMER = 583 // Orlo Rice: an agent's customer with a full history
@@ -70,12 +71,30 @@ function choose(select: HTMLSelectElement, value: string) {
 function closeEditDialog() {
   document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click()
   window.setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>('dialog[open] .discard-bar button')].find((x) => /Discard/.test(x.textContent ?? ''))?.click(), 50)
+  giveDraftBack()
 }
 
 let conflictPlayed = false
+let tourUserId: number | undefined
+/** A draft of the visitor's own, set aside while the tour stages its edit, then given back. */
+let stashed: { key: string; draft: FormDraft } | null = null
+const editKey = () => `edit:${tourUserId}:${DEMO_CUSTOMER}`
+
+function giveDraftBack() {
+  if (!stashed) return
+  const { key, draft } = stashed
+  stashed = null
+  // After the dialog has closed (a discard drops the staged draft first).
+  window.setTimeout(() => putDraft(key, draft), 200)
+}
 
 /** The edit conflict, played out: Noa edits, a colleague saves first, Noa saves. */
 async function playConflict() {
+  const own = getDraft(editKey())
+  if (own && !stashed) {
+    stashed = { key: editKey(), draft: own }
+    dropDraft(editKey())
+  }
   const edit = await waitFor('.identity-actions button[aria-pressed]')
   if (edit && edit.getAttribute('aria-pressed') !== 'true') edit.click()
   await waitFor('form label select')
@@ -214,6 +233,10 @@ export function DemoPanel() {
   }, [step])
   const signedIn = pathname !== '/login'
   const isLead = useAppSelector(selectIsTeamLead)
+  const me = useAppSelector(selectCurrentUser)
+  useEffect(() => {
+    tourUserId = me?.id
+  }, [me])
   const isPhone = useMediaQuery(PHONE_QUERY)
 
   const start = useCallback(() => setStep(0), [])
@@ -296,6 +319,7 @@ export function DemoPanel() {
     const timer = window.setInterval(() => {
       if (current.doneWhen?.()) {
         conflictPlayed = false // their own save: nothing to restore
+        giveDraftBack()
         setStep((s) => (s === null ? null : s + 1))
       }
     }, 300)

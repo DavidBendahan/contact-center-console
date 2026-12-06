@@ -304,11 +304,11 @@ export function ContactDetailPage() {
         </aside>
 
         <div className="activity">
-          <FormDialog open={editing} onClose={closeEdit} onDiscard={() => dropDraft(`edit:${contact.id}`)} title={`Edit ${contact.name}`} dirty={editDirty}>
+          <FormDialog open={editing} onClose={closeEdit} onDiscard={() => dropDraft(`edit:${me?.id}:${contact.id}`)} title={`Edit ${contact.name}`} dirty={editDirty}>
             <ContactForm
               contact={contact}
               bare
-              draftKey={`edit:${contact.id}`}
+              draftKey={`edit:${me?.id}:${contact.id}`}
               onDirtyChange={setEditDirty}
               submitLabel="Save changes"
               onCancel={closeEdit}

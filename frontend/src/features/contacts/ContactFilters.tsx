@@ -64,12 +64,12 @@ export function ContactFilters() {
 
   return (
     <section className="filters" aria-label="Filters">
-      <label className="searchbox">
+      <label className="searchbox" data-tip="Name, email, phone or company" data-tip-key="/">
         <Icon name="search" size={18} />
         <input
           id="contact-search"
           type="search"
-          placeholder={isPhone ? 'Search contacts' : 'Search by name, email, phone or company'}
+          placeholder="Search contacts"
           aria-label="Search contacts"
           value={search}
           onChange={(e) => setSearch(e.target.value)}

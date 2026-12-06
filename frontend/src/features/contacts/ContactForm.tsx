@@ -74,11 +74,12 @@ interface Props {
  */
 export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false, onDirtyChange, draftKey }: Props) {
   const isEdit = contact !== undefined
-  const [baseline, setBaseline] = useState<FormValues>(() => valuesOf(contact))
-  // Changes typed earlier and left unsaved come back (made against their own version, so a
-  // save still detects anyone else's change in between).
+  // Changes typed earlier and left unsaved come back, with the values and version they were
+  // made against: a save still detects anyone else's change in between, and the conflict
+  // panel then shows what they really changed.
   const [restored] = useState(() => (draftKey ? getDraft(draftKey) : undefined))
-  const [values, setValues] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.changes as Partial<FormValues> | undefined) }))
+  const [baseline, setBaseline] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.base as Partial<FormValues> | undefined) }))
+  const [values, setValues] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.base as Partial<FormValues> | undefined), ...(restored?.changes as Partial<FormValues> | undefined) }))
   const [version, setVersion] = useState<number | undefined>(() => restored?.version ?? contact?.version)
   const [error, setError] = useState<AppError | null>(null)
   const [conflict, setConflict] = useState<Contact | null>(null)
@@ -96,7 +97,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
     if (!dirty) return dropDraft(draftKey)
     const typed: Record<string, string | null> = {}
     for (const k of Object.keys(values) as Field[]) if ((values[k] ?? '') !== (baseline[k] ?? '')) typed[k] = values[k]
-    putDraft(draftKey, { changes: typed, version })
+    putDraft(draftKey, { changes: typed, version, base: { ...baseline } })
   }, [draftKey, dirty, values, baseline, version])
 
   async function save(event?: FormEvent) {
