@@ -409,6 +409,8 @@ export function DemoPanel() {
             type="button"
             className="btn-link small tour-reset"
             onClick={() => {
+              // A clean start: the seed data, and nothing left for the start-up cleanup to undo.
+              setPlayed(false)
               resetDemoData()
               window.location.reload()
             }}
