@@ -112,11 +112,12 @@ class DatabaseSeeder extends Seeder
             ],
         ];
 
-        $contactRows = DB::table('contacts')->select('id', 'assigned_agent_id', 'created_at')->get();
+        $contactRows = DB::table('contacts')->select('id', 'assigned_agent_id', 'status', 'created_at')->get();
         $batch = [];
         foreach ($contactRows as $contact) {
             // ~10% never contacted: exercises NULL last_interaction_at in sort and pagination.
-            if ($faker->boolean(10)) {
+            // "New" means not contacted yet (the status menu says so), so new contacts get no history.
+            if ($contact->status === 'new' || $faker->boolean(10)) {
                 continue;
             }
             $count = $faker->numberBetween(1, 22);
@@ -144,5 +145,7 @@ class DatabaseSeeder extends Seeder
 
         // Same statement the reconciliation job runs, over the whole (small) table.
         DB::statement('UPDATE contacts c SET last_interaction_at = (SELECT MAX(i.occurred_at) FROM interactions i WHERE i.contact_id = c.id)');
+        // Never contacted means New, whatever status was drawn above (Active means "conversation in progress").
+        DB::table('contacts')->whereNull('last_interaction_at')->update(['status' => 'new']);
     }
 }

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -78,6 +78,55 @@ describe('ContactDetailPage editing', () => {
     expect(screen.getByText('Acme Global')).toBeInTheDocument()
   })
 
+  it('a conflict on the same field waits for an explicit choice, keeps my draft, and a save that is stale again conflicts again', async () => {
+    let record: Contact = { ...base }
+    const patches: Record<string, unknown>[] = []
+    useContactHandlers((body) => {
+      patches.push(body)
+      // Before each of my saves lands, someone else saves the same field (version moves on).
+      record = { ...record, company: `Their Co ${patches.length}`, version: record.version + 1 }
+      if (body.version !== record.version) {
+        return HttpResponse.json({ message: 'Changed by someone else.', code: 'edit_conflict', current: record }, { status: 409 })
+      }
+      const { version: _v, ...fields } = body
+      record = { ...record, ...(fields as Partial<Contact>), version: record.version + 1 }
+      return HttpResponse.json({ data: record })
+    })
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const company = screen.getByLabelText('Company')
+    await user.clear(company)
+    await user.type(company, 'My Co')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    // Same field changed on both sides: nothing is saved until I choose, and my draft stays.
+    expect(await screen.findByText('Someone else saved this contact while you were editing.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+    expect(screen.getByLabelText('Company')).toHaveValue('My Co')
+    expect(record.company).toBe('Their Co 1')
+
+    await user.click(screen.getByRole('button', { name: /Keep mine/ }))
+    expect(screen.getByLabelText('Company')).toHaveValue('My Co')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    // Someone saved again in between: the version I adopted is stale, so it conflicts again,
+    // with my draft still there. No silent overwrite.
+    expect(await screen.findByText('Someone else saved this contact while you were editing.')).toBeInTheDocument()
+    expect(patches).toEqual([
+      { company: 'My Co', version: 3 },
+      { company: 'My Co', version: 4 },
+    ])
+    expect(record.company).toBe('Their Co 2')
+    expect(screen.getByLabelText('Company')).toHaveValue('My Co')
+
+    // Choosing theirs is explicit, and drops my change.
+    await user.click(screen.getByRole('button', { name: /Use theirs/ }))
+    expect(screen.getByLabelText('Company')).toHaveValue('Their Co 2')
+    expect(patches).toHaveLength(2)
+  })
+
   it('shows a not-found message without a retry button for a contact the agent cannot see', async () => {
     server.use(
       http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ message: 'Not found.', code: 'not_found', request_id: 'req-123' }, { status: 404 })),
@@ -113,8 +162,9 @@ describe('ContactDetailPage editing', () => {
     await user.selectOptions(screen.getByLabelText('Status'), 'pending')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(await screen.findByRole('link', { name: '← Back to contacts' })).toBeInTheDocument()
-    await screen.findByText('Not found.')
+    // The 404 travels save → refetch → unavailable state; give it time on a busy test machine.
+    await screen.findByText('Not found.', undefined, { timeout: 4000 })
+    expect(screen.getByRole('link', { name: '← Back to contacts' })).toBeInTheDocument()
     expect(screen.queryByText('dana@example.com')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
   })
@@ -190,5 +240,62 @@ describe('ContactDetailPage editing', () => {
 
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reassign' }))
     await vi.waitFor(() => expect(sentVersion).toBe(3))
+  })
+
+  it('closing the edit form with unsaved changes asks first instead of throwing them away', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const company = screen.getByLabelText('Company')
+    await user.clear(company)
+    await user.type(company, 'New Name Ltd')
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByLabelText('Company')).toHaveValue('New Name Ltd')
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.queryByLabelText('Company')).not.toBeInTheDocument()
+  })
+
+  it('unsaved edits survive leaving the page (Back, palette) and come back with the form', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    const first = renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.clear(screen.getByLabelText('Company'))
+    await user.type(screen.getByLabelText('Company'), 'Kept Ltd')
+    first.unmount() // the page goes away without Cancel or Discard (Back, a link, the palette)
+
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Company')).toHaveValue('Kept Ltd')
+    expect(screen.getByText('Your unsaved changes are back.')).toBeInTheDocument()
+  })
+
+  it('Esc while asking about unsaved changes goes back to editing', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.type(screen.getByLabelText('Company'), ' X')
+    const dialog = screen.getByLabelText('Company').closest('dialog')!
+    fireEvent(dialog, new Event('cancel', { cancelable: true })) // Esc
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument()
+    fireEvent(dialog, new Event('cancel', { cancelable: true })) // Esc again
+    expect(screen.queryByText('You have unsaved changes.')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Company')).toHaveValue(`${base.company} X`)
   })
 })

@@ -45,6 +45,14 @@ export const contactsApi = baseApi.injectEndpoints({
       providesTags: ['ContactStats'],
     }),
 
+    /** Company names already in use (within the user's scope), for the company picker. */
+    companySuggestions: build.query<string[], string>({
+      query: (search) => `/api/companies${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      transformResponse: (response: Envelope<string[]>) => response.data,
+      providesTags: ['Companies'],
+      keepUnusedDataFor: 60,
+    }),
+
     getContact: build.query<Contact, number>({
       query: (id) => `/api/contacts/${id}`,
       transformResponse: (response: Envelope<Contact>) => response.data,
@@ -54,7 +62,7 @@ export const contactsApi = baseApi.injectEndpoints({
     createContact: build.mutation<Contact, ContactInput>({
       query: (body) => ({ url: '/api/contacts', method: 'POST', body }),
       transformResponse: (response: Envelope<Contact>) => response.data,
-      invalidatesTags: ['ContactList', 'ContactStats'],
+      invalidatesTags: ['ContactList', 'ContactStats', 'Companies'],
     }),
 
     updateContact: build.mutation<Contact, { id: number } & ContactUpdateInput>({
@@ -62,7 +70,7 @@ export const contactsApi = baseApi.injectEndpoints({
       transformResponse: (response: Envelope<Contact>) => response.data,
       // Write the server's answer straight into the detail cache: the new version number
       // must be what the next save sends, without waiting for a refetch. On a 409 the body
-      // carries the record as it is now, so the cache learns it too ("Discard mine" then
+      // carries the record as it is now, so the cache learns it too ("Use theirs" then
       // shows the same record the page shows).
       async onQueryStarted({ id }, { dispatch, getState, queryFulfilled }) {
         const epoch = (getState() as RootState).auth.epoch // the identity this mutation was started for
@@ -77,7 +85,7 @@ export const contactsApi = baseApi.injectEndpoints({
       // Access lost (reassigned, archived): drop the cached record and history, so the page
       // stops showing what the server just refused to let this user change.
       invalidatesTags: (_result, error, { id }) =>
-        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats'],
+        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats', 'Companies'],
     }),
 
     archiveContact: build.mutation<void, number>({
@@ -119,6 +127,7 @@ export const {
   useArchiveContactMutation,
   useRestoreContactMutation,
   useAssignContactMutation,
+  useCompanySuggestionsQuery,
 } = contactsApi
 
 /**

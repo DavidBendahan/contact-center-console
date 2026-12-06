@@ -1,10 +1,12 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import type { Contact } from '../../api/types'
 import { API, server } from '../../test/server'
+import { useLocation } from 'react-router-dom'
 import { renderWithApp } from '../../test/render'
+import { Toaster } from '../../components/Toaster'
 import { ContactsListPage } from './ContactsListPage'
 
 const row = (id: number, name: string): Contact => ({
@@ -13,7 +15,38 @@ const row = (id: number, name: string): Contact => ({
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 })
 
+function Where() {
+  return <output data-testid="where">{useLocation().pathname}</output>
+}
+
 describe('ContactsListPage', () => {
+  it('changes a status from the row menu without opening the customer', async () => {
+    let patched: unknown = null
+    server.use(
+      http.get(`${API}/api/contacts`, () => HttpResponse.json({ data: [row(1, 'Dana Levi')], meta: { next_cursor: null, per_page: 25 } })),
+      http.get(`${API}/api/contacts/stats`, () => HttpResponse.json({ data: { new: 0, active: 1, pending: 0, resolved: 0 } })),
+      http.patch(`${API}/api/contacts/1`, async ({ request }) => {
+        patched = await request.json()
+        return HttpResponse.json({ data: { ...row(1, 'Dana Levi'), status: 'pending', version: 2 } })
+      }),
+    )
+    const user = userEvent.setup()
+    renderWithApp(
+      <>
+        <ContactsListPage />
+        <Where />
+        <Toaster />
+      </>,
+      { route: '/contacts' },
+    )
+    await user.click(await screen.findByRole('button', { name: 'Status: Active. Change status' }))
+    await user.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: /Pending/ }))
+
+    expect(await screen.findByText('Dana Levi is now pending')).toBeInTheDocument()
+    expect(patched).toEqual({ status: 'pending', version: 1 })
+    expect(screen.getByTestId('where').textContent).toBe('/contacts')
+  })
+
   it('Refresh on page one asks the server again and shows what changed', async () => {
     let rows = [row(1, 'Dana Levi')]
     let listRequests = 0

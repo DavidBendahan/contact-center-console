@@ -23,7 +23,10 @@ final readonly class KeysetCursor
 
     public function encode(): string
     {
-        $json = json_encode(['s' => $this->sort, 'd' => $this->direction, 'v' => $this->value, 'id' => $this->id], JSON_THROW_ON_ERROR);
+        // Unescaped UTF-8 keeps a name-sort cursor short: a 255-letter name is at most 1,020
+        // bytes (4 per letter), so the token stays under ListContactsRequest's 1,500 cap. With
+        // \uXXXX escapes a long Hebrew or Arabic name would exceed it and the next page 422.
+        $json = json_encode(['s' => $this->sort, 'd' => $this->direction, 'v' => $this->value, 'id' => $this->id], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return rtrim(strtr(base64_encode($json), '+/', '-_'), '=');
     }
@@ -41,10 +44,10 @@ final readonly class KeysetCursor
         $value = $data['v'];
         $id = $data['id'] ?? null;
 
-        // The value goes into a SQL comparison: it must be NULL or a real datetime in the
-        // exact format MySQL returned it in, and the id must be a real primary key.
+        // The value goes into a SQL comparison (always as a bound parameter): it must have the
+        // shape of the column it seeks on, and the id must be a real primary key.
         if (! is_string($sort) || ! is_string($direction) || ! is_int($id) || $id < 1
-            || ! ($value === null || (is_string($value) && self::isDatabaseDatetime($value)))) {
+            || ! ($value === null || (is_string($value) && self::validValue($sort, $value)))) {
             self::malformed();
         }
 
@@ -60,6 +63,15 @@ final readonly class KeysetCursor
     private static function malformed(): never
     {
         throw ValidationException::withMessages(['cursor' => 'The cursor is malformed.']);
+    }
+
+    private static function validValue(string $sort, string $value): bool
+    {
+        return match ($sort) {
+            'status' => preg_match('/^[1-4]$/D', $value) === 1, // status_rank
+            'name' => mb_strlen($value) <= 255 && ! str_contains($value, "\0"),
+            default => self::isDatabaseDatetime($value),
+        };
     }
 
     private static function isDatabaseDatetime(string $value): bool

@@ -53,6 +53,9 @@ Every non-trivial index, the query it serves, and what was measured:
 | `contacts (status, archived_at, created_at, id)` | Same, by creation date | |
 | `contacts (archived_at, last_interaction_at, id)` | Team lead, no filter | First page: 0.36 ms |
 | `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.49 ms |
+| `contacts (assigned_agent_id, archived_at, status_rank, id)` and `(archived_at, status_rank, id)` | Sort by status in workflow order (new, active, pending, resolved), agent and team lead | First page, MySQL 8.4.13 in Docker: agent 0.35 ms, team lead 0.29 ms, both an index lookup with no sort step |
+| `contacts (assigned_agent_id, archived_at, name, id)` and `(archived_at, name, id)` | Sort by name, agent and team lead | First page, MySQL 8.4.13: agent 0.39 ms, team lead 0.30 ms, index lookup, no sort step. Deep pages by name not measured |
+| `contacts (archived_at, company)` | Company picker (`GET /api/companies`): distinct names by prefix | Team lead 0.22 ms, agent 0.33 ms with a 3-letter prefix (`benchmarks/companies.php`). Matching any word inside the name measured 84 to 260 ms, so only a prefix is offered |
 | `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | Busiest contact's first page, the controller's exact statement including the visibility subquery: 0.84 ms (an index lookup reading 21 rows) |
 | unique `interactions (contact_id, idempotency_key)` | Retry safety, enforced by the database (DECISIONS 3) | |
 | `users (role, name)` | Agent directory | |
@@ -82,6 +85,15 @@ Where they do **not** help, stated rather than left to be found:
   (116 ms for the 50k-contact test agent). When team-lead search
   becomes a real workflow: a MySQL `FULLTEXT` index (ngram parser) on name, email and
   company plus a prefix-indexed E.164 phone column. Not Elasticsearch for one screen.
+
+About the status and name sorts (added after the first submission, migration
+`2026_12_06_000100`): `status_rank` is a generated column (`CASE status`), so the workflow
+order is explicit rather than depending on the ENUM's declaration order, and a test checks
+that every status has its own rank. It is `STORED`; a `VIRTUAL` column could carry the same
+indexes in InnoDB without rebuilding the table, which matters for a migration on a large
+live table. They add four indexes, so a status change (the one-click action) now maintains
+two more index entries: acceptable at this write rate, and worth knowing. With sort by
+name the keyset cursor carries a customer's name, so names can appear in access logs.
 
 Not indexed on purpose: `interactions.type` (four values), `interactions.note` (nothing
 searches it).

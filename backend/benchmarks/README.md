@@ -6,6 +6,7 @@ check any claim; nothing here is used by the application.
 | Script | What it measures | Recorded output |
 |---|---|---|
 | `run.php` | SQL statement benchmarks: the main SQL statement the real list, search, stats and timeline code issues (not the whole service call: eager loads and PHP time are excluded), against 250,600 contacts and 2,005,995 interactions: `EXPLAIN ANALYZE` plus the median of 7 warm runs. Also two naive alternatives (OFFSET paging, sorting by an aggregate) for comparison | `results/mysql-8.0.46/summary.md`, `explain.txt` |
+| `companies.php` | The company picker's SQL (`GET /api/companies`) for a team lead and the busiest agent, empty and with a prefix | `results/mysql-8.4.13/companies.md` |
 | `concurrency.php` | Many processes logging interactions on one contact: errors seen by the app, InnoDB's own deadlock counter (server-wide: run it on an otherwise idle MySQL), final correctness | `results/mysql-8.0.46/concurrency.md` |
 
 `concurrency.php` uses (and empties) the test database with the `app_test` account; nothing

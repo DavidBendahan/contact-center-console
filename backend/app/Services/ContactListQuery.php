@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 final class ContactListQuery
 {
     /**
-     * @param  array{search?: string|null, status?: string|null, agent_id?: int|string|null, archived?: bool}  $filters
+     * @param  array{search?: string|null, status?: string|null, agent_id?: int|string|null, archived?: bool, contacted?: string|null}  $filters
      * @return Builder<Contact>
      */
     public function build(User $user, array $filters, bool $includeStatus = true): Builder
@@ -34,6 +34,16 @@ final class ContactListQuery
         } elseif ($agent !== null && $agent !== '') {
             $query->where('assigned_agent_id', (int) $agent);
         }
+
+        // Last contact: a range on last_interaction_at (NULL = never contacted).
+        match ($filters['contacted'] ?? null) {
+            'today' => $query->where('last_interaction_at', '>=', now()->subDay()),
+            'week' => $query->where('last_interaction_at', '>=', now()->subDays(7)),
+            // Quiet = needs a follow-up: resolved customers need nothing, so they are left out.
+            'quiet' => $query->where('last_interaction_at', '<', now()->subDays(14))->where('status', '!=', 'resolved'),
+            'never' => $query->whereNull('last_interaction_at'),
+            default => null,
+        };
 
         $search = trim((string) ($filters['search'] ?? ''));
         if ($search !== '') {

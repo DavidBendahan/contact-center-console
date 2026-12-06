@@ -27,7 +27,7 @@ class ContactController extends Controller
 
         $page = KeysetPaginator::paginate(
             query: $listQuery->build($user, $request->filters())->with('assignedAgent:id,name'),
-            sortColumn: $request->sort(),
+            sortColumn: $request->sortColumn(),
             direction: $request->direction(),
             perPage: $request->perPage(),
             cursorToken: $request->validated('cursor'),
@@ -52,7 +52,7 @@ class ContactController extends Controller
         // out on purpose: every distinct search string would be its own uncacheable
         // aggregation, multiplying database load while an agent types.
         $filters = $request->filters();
-        unset($filters['status'], $filters['search']);
+        unset($filters['status'], $filters['search'], $filters['contacted']);
 
         return response()->json(['data' => $stats->forUser($user, $filters)]);
     }

@@ -1,9 +1,11 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { INTERACTION_TYPES, type InteractionType } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Icon, type IconName } from '../../components/Icon'
 import { newIdempotencyKey } from '../../lib/idempotency'
+import { MOD_KEY } from '../../lib/platform'
 import { selectCurrentUser } from '../auth/authSlice'
 import {
   attemptConfirmed,
@@ -17,7 +19,8 @@ import {
 } from './interactionDraftsSlice'
 import { useCreateInteractionMutation } from './interactionsApi'
 
-const TYPE_LABEL: Record<InteractionType, string> = { phone: 'Phone call', email: 'Email', sms: 'SMS', chat: 'Chat' }
+const TYPE_LABEL: Record<InteractionType, string> = { phone: 'Call', email: 'Email', sms: 'SMS', chat: 'Chat' }
+const TYPE_ICON: Record<InteractionType, IconName> = { phone: 'phone', email: 'mail', sms: 'sms', chat: 'chat' }
 
 /**
  * A failure is "unconfirmed" when the server may have saved the interaction and only the
@@ -63,6 +66,17 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
   const locked = inFlight || draft.uncertain
   const appError = error ? toAppError(error) : null
 
+  // After a keyboard save the box is briefly disabled (which drops focus); put the cursor
+  // back so the agent can type the next note straight away.
+  const noteRef = useRef<HTMLTextAreaElement>(null)
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (!locked && refocus.current) {
+      refocus.current = false
+      noteRef.current?.focus()
+    }
+  }, [locked])
+
   async function submit() {
     if (inFlight) return // a double click while in flight is ignored outright
     const key = draft.key ?? newIdempotencyKey()
@@ -98,7 +112,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
 
   return (
     <form className="card stack-sm" onSubmit={onSubmit} aria-label="Add interaction">
-      <h3>Log an interaction</h3>
+      <h2>Log an interaction</h2>
 
       {draft.uncertain && (
         <div className="banner banner-warning" role="alert">
@@ -123,34 +137,51 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         <ErrorBanner error={appError ?? { status: 'UNKNOWN', code: 'unknown', message: draft.lastError, fieldErrors: {} }} title="Not saved." />
       )}
 
-      <div className="row">
-        <select
-          aria-label="Interaction type"
-          value={draft.type}
-          onChange={(e) => edit({ type: e.target.value as InteractionType })}
-          disabled={disabled || locked}
-        >
-          {INTERACTION_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {TYPE_LABEL[t]}
-            </option>
-          ))}
-        </select>
+      <div className="type-track" role="radiogroup" aria-label="Interaction type">
+        {INTERACTION_TYPES.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="radio"
+            aria-checked={draft.type === t}
+            className="segment"
+            onClick={() => edit({ type: t })}
+            disabled={disabled || locked}
+          >
+            <Icon name={TYPE_ICON[t]} size={15} />
+            {TYPE_LABEL[t]}
+          </button>
+        ))}
       </div>
       <textarea
+        ref={noteRef}
         aria-label="Note"
-        placeholder="What happened?"
+        placeholder="What happened? A line or two is enough."
         rows={3}
         maxLength={5000}
         value={draft.note}
         disabled={disabled || locked}
         onChange={(e) => edit({ note: e.target.value })}
+        onKeyDown={(e) => {
+          // Ctrl + Enter (Cmd + Enter on a Mac) saves without reaching for the mouse.
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !inFlight && !draft.uncertain && draft.note.trim() !== '') {
+            e.preventDefault()
+            refocus.current = true
+            void submit()
+          }
+        }}
       />
       {noteError && <span className="field-error">{noteError}</span>}
       <div className="row-between">
-        <span className="muted small" aria-live="polite">
+        <span className={saved ? 'saved-note' : 'muted small'} aria-live="polite">
+          {saved && <Icon name="check" size={15} />}
           {saved === 'created' && 'Saved.'}
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
+          {!saved && !disabled && (
+            <span className="key-hint" data-tip="Save">
+              <kbd>{MOD_KEY}</kbd> + <kbd>Enter</kbd>
+            </span>
+          )}
         </span>
         {!draft.uncertain && (
           <button type="submit" className="btn" disabled={disabled || inFlight || draft.note.trim() === ''}>

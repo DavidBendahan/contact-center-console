@@ -1,8 +1,12 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { CONTACT_STATUSES, type Contact, type ContactInput, type ContactStatus } from '../../api/types'
 import { ErrorBanner } from '../../components/ErrorBanner'
+import { Icon } from '../../components/Icon'
+import { StatusBadge } from '../../components/StatusBadge'
 import { STATUS_LABEL } from '../../lib/format'
+import { dropDraft, getDraft, putDraft } from '../../lib/formDrafts'
+import { CompanyCombobox } from '../../components/CompanyCombobox'
 
 export type FormValues = Pick<ContactInput, 'name' | 'email' | 'phone' | 'company' | 'status'>
 type Field = keyof FormValues
@@ -49,6 +53,12 @@ interface Props {
   /** Create receives every field; edit receives only the fields the agent changed. */
   onSubmit: (values: Partial<FormValues>, version: number | undefined) => Promise<unknown>
   onCancel: () => void
+  /** Inside a dialog: no card, no heading (the dialog has its own). */
+  bare?: boolean
+  /** Told whenever the form gains or loses unsaved changes (the dialog guards closing). */
+  onDirtyChange?: (dirty: boolean) => void
+  /** Where unsaved changes are kept if the form is left without saving (lib/formDrafts). */
+  draftKey?: string
 }
 
 /**
@@ -63,11 +73,15 @@ interface Props {
  *    which of those their own save would overwrite, and decides. Nothing is overwritten
  *    without a person choosing it.
  */
-export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props) {
+export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false, onDirtyChange, draftKey }: Props) {
   const isEdit = contact !== undefined
-  const [baseline, setBaseline] = useState<FormValues>(() => valuesOf(contact))
-  const [values, setValues] = useState<FormValues>(() => valuesOf(contact))
-  const [version, setVersion] = useState<number | undefined>(contact?.version)
+  // Changes typed earlier and left unsaved come back, with the values and version they were
+  // made against: a save still detects anyone else's change in between, and the conflict
+  // panel then shows what they really changed.
+  const [restored] = useState(() => (draftKey ? getDraft(draftKey) : undefined))
+  const [baseline, setBaseline] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.base as Partial<FormValues> | undefined) }))
+  const [values, setValues] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.base as Partial<FormValues> | undefined), ...(restored?.changes as Partial<FormValues> | undefined) }))
+  const [version, setVersion] = useState<number | undefined>(() => restored?.version ?? contact?.version)
   const [error, setError] = useState<AppError | null>(null)
   const [conflict, setConflict] = useState<Contact | null>(null)
   const [saving, setSaving] = useState(false)
@@ -75,6 +89,17 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
   const set = (key: Field) => (value: string) => setValues((v) => ({ ...v, [key]: value }))
   const changes = isEdit ? changedFields(values, baseline) : normalise(values)
   const nothingToSave = isEdit && Object.keys(changes).length === 0
+  const dirty = (Object.keys(values) as Field[]).some((k) => (values[k] ?? '') !== (baseline[k] ?? ''))
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => {
+    if (!draftKey) return
+    if (!dirty) return dropDraft(draftKey)
+    const typed: Record<string, string | null> = {}
+    for (const k of Object.keys(values) as Field[]) if ((values[k] ?? '') !== (baseline[k] ?? '')) typed[k] = values[k]
+    putDraft(draftKey, { changes: typed, version, base: { ...baseline } })
+  }, [draftKey, dirty, values, baseline, version])
 
   async function save(event?: FormEvent) {
     event?.preventDefault()
@@ -83,6 +108,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
     setError(null)
     try {
       await onSubmit(changes, version)
+      if (draftKey) dropDraft(draftKey)
       setConflict(null)
     } catch (e) {
       const appError = toAppError(e)
@@ -123,7 +149,12 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
 
   const theirs = conflict ? valuesOf(conflict) : null
   const changedByThem = theirs ? FIELDS.filter(({ key }) => normalise(theirs)[key] !== normalise(baseline)[key]) : []
-  const overlapping = new Set(Object.keys(changes))
+  const mine = FIELDS.filter(({ key }) => key in changes)
+  const show = (v: FormValues, key: Field) => {
+    const value = normalise(v)[key]
+    if (key === 'status' && value) return STATUS_LABEL[value as ContactStatus]
+    return String(value ?? '—')
+  }
 
   const inlineFields = new Set<string>(['name', 'email', 'phone', 'company', 'status'])
   const otherFieldErrors = error
@@ -132,50 +163,80 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
   const fieldError = (key: string) => error?.fieldErrors[key]?.[0]
 
   return (
-    <form className="card stack" onSubmit={save} noValidate aria-busy={saving}>
+    <form className={bare ? 'stack' : 'card stack'} onSubmit={save} noValidate aria-busy={saving} aria-label={contact ? 'Edit contact' : 'Contact details'}>
+      {!bare && <h2>{contact ? 'Edit contact' : 'Contact details'}</h2>}
+      {restored && (
+        <p className="restored-note">
+          <Icon name="check" size={14} />
+          Your unsaved changes are back.
+        </p>
+      )}
+
       {conflict && theirs && (
-        <div className="banner banner-warning" role="alert">
-          <div className="stack-sm">
-            <strong>Someone else saved this contact while you were editing.</strong>
-            {changedByThem.length > 0 ? (
-              <table className="diff">
-                <thead>
-                  <tr>
-                    <th>Field</th>
-                    <th>When you opened it</th>
-                    <th>Their saved value</th>
-                    <th>Your value</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {changedByThem.map(({ key, label }) => (
-                    <tr key={key} className={overlapping.has(key) ? 'diff-overlap' : undefined}>
-                      <td>{label}</td>
-                      <td>{String(normalise(baseline)[key] ?? '—')}</td>
-                      <td>{String(normalise(theirs)[key] ?? '—')}</td>
-                      <td>
-                        {String(normalise(values)[key] ?? '—')}
-                        {overlapping.has(key) && <strong> · you also changed this</strong>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <span>They changed something else on the record (for example its owner or archive state).</span>
-            )}
-            <span className="small">
-              Keeping yours saves only the fields you changed
-              {[...overlapping].length > 0 ? `: ${[...overlapping].join(', ')}` : ''}. Their other changes are kept.
+        <div className="conflict" role="alert">
+          <div className="conflict-head">
+            <span className="banner-icon" style={{ background: '#f6e3b8', color: '#7a5200' }} aria-hidden="true">
+              <Icon name="alert" />
             </span>
-            <div className="row">
-              <button type="button" className="btn btn-secondary" onClick={takeTheirs}>
-                Discard mine, load theirs
-              </button>
-              <button type="button" className="btn" onClick={keepMine}>
-                Keep mine (then save again)
-              </button>
+            <div>
+              <strong>Someone else saved this contact while you were editing.</strong>
+              <span>Nothing was overwritten. Compare, then choose.</span>
             </div>
+          </div>
+
+          <div className="diff-group">
+            <span className="diff-title">Changed by someone else</span>
+            {changedByThem.length > 0 ? (
+              changedByThem.map(({ key, label }) => (
+                <div key={key} className="diff-row">
+                  <span className="diff-field">{label}</span>
+                  <span className="diff-change">
+                    <span className="diff-old">{show(baseline, key)}</span>
+                    <Icon name="arrow" size={14} className="diff-arrow" />
+                    {key === 'status' ? (
+                      <StatusBadge status={normalise(theirs).status} />
+                    ) : (
+                      <span className="diff-new">
+                        <mark>{show(theirs, key)}</mark>
+                      </span>
+                    )}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="diff-row">
+                <span className="diff-field">Record</span>
+                <span className="diff-change">Something else, for example its owner or archive state.</span>
+              </div>
+            )}
+          </div>
+
+          {mine.length > 0 && (
+            <div className="diff-group">
+              <span className="diff-title">Your unsaved changes</span>
+              {mine.map(({ key, label }) => (
+                <div key={key} className="diff-row">
+                  <span className="diff-field">{label}</span>
+                  <span className="diff-change">
+                    <span className="diff-old">{show(baseline, key)}</span>
+                    <Icon name="arrow" size={14} className="diff-arrow" />
+                    {key === 'status' ? <StatusBadge status={normalise(values).status} /> : <span className="diff-new">{show(values, key)}</span>}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="conflict-help">
+            Keep mine applies only your changes on top of theirs; then save again. Use theirs drops your changes.
+          </p>
+          <div className="row">
+            <button type="button" className="btn" onClick={keepMine} data-tip="Their version + your changes">
+              Keep mine
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={takeTheirs} data-tip="Drop your changes">
+              Use theirs
+            </button>
           </div>
         </div>
       )}
@@ -188,7 +249,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
       <fieldset disabled={saving} className="stack plain-fieldset">
         <label>
           Name *
-          <input value={values.name} onChange={(e) => set('name')(e.target.value)} required maxLength={255} aria-invalid={!!fieldError('name')} />
+          <input autoFocus value={values.name} onChange={(e) => set('name')(e.target.value)} required maxLength={255} aria-invalid={!!fieldError('name')} />
           {fieldError('name') && <span className="field-error">{fieldError('name')}</span>}
         </label>
         <div className="grid-2">
@@ -202,11 +263,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
             <input value={values.phone ?? ''} onChange={(e) => set('phone')(e.target.value)} maxLength={40} aria-invalid={!!fieldError('phone')} />
             {fieldError('phone') && <span className="field-error">{fieldError('phone')}</span>}
           </label>
-          <label>
-            Company
-            <input value={values.company ?? ''} onChange={(e) => set('company')(e.target.value)} maxLength={255} />
-            {fieldError('company') && <span className="field-error">{fieldError('company')}</span>}
-          </label>
+          <CompanyCombobox label="Company" value={values.company ?? ''} onChange={set('company')} error={fieldError('company')} />
           <label>
             Status
             <select value={values.status} onChange={(e) => set('status')(e.target.value as ContactStatus)}>
@@ -222,7 +279,15 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
       </fieldset>
 
       <div className="row-end">
-        <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={saving}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            if (draftKey) dropDraft(draftKey)
+            onCancel()
+          }}
+          disabled={saving}
+        >
           Cancel
         </button>
         <button type="submit" className="btn" disabled={saving || !!conflict || values.name.trim() === '' || nothingToSave}>

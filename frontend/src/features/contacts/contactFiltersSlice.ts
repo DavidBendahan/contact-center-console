@@ -1,6 +1,6 @@
 import { createSelector, createSlice, type PayloadAction } from '@reduxjs/toolkit'
 import type { RootState } from '../../app/store'
-import type { ContactListParams, ContactSort, ContactStatus, SortDirection } from '../../api/types'
+import type { ContactedFilter, ContactListParams, ContactSort, ContactStatus, SortDirection } from '../../api/types'
 
 /**
  * UI state for the contacts list: what the agent has asked to see.
@@ -20,6 +20,7 @@ export interface ContactFiltersState {
   sort: ContactSort
   direction: SortDirection
   archived: boolean
+  contacted: ContactedFilter | ''
   cursorStack: (string | null)[]
 }
 
@@ -30,7 +31,20 @@ export const initialFilters: ContactFiltersState = {
   sort: 'last_interaction_at',
   direction: 'desc',
   archived: false,
+  contacted: '',
   cursorStack: [null],
+}
+
+/** The sort order is remembered per browser, like the theme (SORT_KEY is written by the list page). */
+export const SORT_KEY = 'ccc-sort'
+function savedSort(): Pick<ContactFiltersState, 'sort' | 'direction'> | null {
+  try {
+    const [sort, direction] = (localStorage.getItem(SORT_KEY) ?? '').split(':')
+    if ((sort === 'last_interaction_at' || sort === 'created_at' || sort === 'status' || sort === 'name') && (direction === 'asc' || direction === 'desc')) return { sort, direction }
+  } catch {
+    // storage unavailable: use the default order
+  }
+  return null
 }
 
 const resetPaging = (state: ContactFiltersState) => {
@@ -39,7 +53,7 @@ const resetPaging = (state: ContactFiltersState) => {
 
 const contactFiltersSlice = createSlice({
   name: 'contactFilters',
-  initialState: initialFilters,
+  initialState: () => ({ ...initialFilters, ...savedSort() }),
   reducers: {
     searchChanged(state, action: PayloadAction<string>) {
       state.search = action.payload
@@ -51,6 +65,10 @@ const contactFiltersSlice = createSlice({
     },
     agentChanged(state, action: PayloadAction<number | 'unassigned' | ''>) {
       state.agentId = action.payload
+      resetPaging(state)
+    },
+    contactedChanged(state, action: PayloadAction<ContactedFilter | ''>) {
+      state.contacted = action.payload
       resetPaging(state)
     },
     sortChanged(state, action: PayloadAction<{ sort: ContactSort; direction: SortDirection }>) {
@@ -81,6 +99,7 @@ const contactFiltersSlice = createSlice({
 export const {
   searchChanged,
   statusChanged,
+  contactedChanged,
   agentChanged,
   sortChanged,
   archivedToggled,
@@ -104,6 +123,7 @@ export const selectListParams = createSelector(
     sort: f.sort,
     direction: f.direction,
     archived: f.archived || undefined,
+    contacted: f.contacted || undefined,
     cursor: f.cursorStack[f.cursorStack.length - 1],
     per_page: 25,
   }),
