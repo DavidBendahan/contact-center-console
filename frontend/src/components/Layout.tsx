@@ -16,6 +16,7 @@ import { ErrorBanner } from './ErrorBanner'
 import { Icon } from './Icon'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ThemeToggle } from './ThemeToggle'
+import { UserSwitcher } from './UserSwitcher'
 import { Toaster } from './Toaster'
 import { TooltipLayer } from './TooltipLayer'
 
@@ -69,14 +70,14 @@ export function Layout() {
   const inContacts = pathname === '/contacts' || pathname.startsWith('/contacts/')
   const showingUnassigned = inContacts && filters.agentId === 'unassigned'
 
-  async function onLogout() {
+  async function onLogout(then = '/login') {
     setLogoutError(null)
     try {
       await logout().unwrap()
       forgetList(user?.id)
       dropAllDrafts()
       // The session listener clears every cached response on a successful logout.
-      navigate('/login', { replace: true })
+      navigate(then, { replace: true })
     } catch (e) {
       // The server session may still be valid. Say so instead of showing a login screen
       // that a page refresh would silently undo, on what may be a shared workstation.
@@ -188,24 +189,36 @@ export function Layout() {
             </button>
           )}
 
-          {user && (
-            <div className="userchip">
-              <Avatar name={user.name} size="lg" />
-              <span className="userchip-text">
-                <span className="userchip-name">{user.name}</span>
-                <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>
-              </span>
-              <button
-                type="button"
-                className="signout"
-                onClick={onLogout}
-                disabled={isLoading}
-                aria-label={isLoading ? 'Signing out…' : 'Sign out'}
-                data-tip="Sign out"
-              >
-                <Icon name="logout" size={18} />
-              </button>
-            </div>
+          {user && import.meta.env.VITE_DEMO === '1' ? (
+            <UserSwitcher
+              user={user}
+              busy={isLoading}
+              onSwitch={(email) => {
+                setMenuOpen(false)
+                void onLogout(`/login?as=${encodeURIComponent(email)}`)
+              }}
+              onSignOut={() => void onLogout()}
+            />
+          ) : (
+            user && (
+              <div className="userchip">
+                <Avatar name={user.name} size="lg" />
+                <span className="userchip-text">
+                  <span className="userchip-name">{user.name}</span>
+                  <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>
+                </span>
+                <button
+                  type="button"
+                  className="signout"
+                  onClick={() => void onLogout()}
+                  disabled={isLoading}
+                  aria-label={isLoading ? 'Signing out…' : 'Sign out'}
+                  data-tip="Sign out"
+                >
+                  <Icon name="logout" size={18} />
+                </button>
+              </div>
+            )
           )}
         </div>
       </aside>
