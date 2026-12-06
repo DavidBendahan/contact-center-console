@@ -77,7 +77,7 @@ export function LoginPage() {
   const autoDone = useRef(false)
   useEffect(() => {
     // Wait until the previous session is gone, then sign in as the chosen user once.
-    if (!asParam || autoDone.current || status === 'authenticated') return
+    if (!asParam || autoDone.current || status !== 'anonymous') return
     const address = ROLES.find((r) => r.key === asParam)?.email ?? (asParam.includes('@') ? asParam : null)
     if (!address) return
     autoDone.current = true
@@ -86,8 +86,16 @@ export function LoginPage() {
     } catch {
       // ignore
     }
-    login({ email: address, password: 'password' })
-      .unwrap()
+    // Signing in is safe to repeat. If the previous session's last answers moved the identity
+    // epoch while this was out (baseApi drops such answers), try once more.
+    const attempt = (left: number): Promise<unknown> =>
+      login({ email: address, password: 'password' })
+        .unwrap()
+        .catch((e: unknown) => {
+          if (left > 0 && toAppError(e).code === 'identity_changed') return new Promise((r) => setTimeout(r, 300)).then(() => attempt(left - 1))
+          throw e
+        })
+    attempt(1)
       .then(() => navigate('/contacts', { replace: true }))
       .catch(() => undefined) // shown from `error`
   }, [asParam, status, login, navigate])
