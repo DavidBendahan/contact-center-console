@@ -1,390 +1,280 @@
-# Contact Center Operations Console
+# Contact Center Console
 
-A technical assessment prepared for Squaretalk. The Squaretalk logo, colours (#4361EE,
-#EE1D44) and typeface (Poppins) come from squaretalk.com
-([sources](frontend/src/assets/brand/SOURCE.md)); this is not a Squaretalk product.
+A console for a support team. Find a customer, see what was said last time, log the next
+call. Agents work their own customers. Team leads see the whole team.
 
-An internal tool for customer-support agents to manage contacts and their interaction
-history. Agents work their own contacts; team leads see everything, reassign and archive.
+Built by David Bendahan as the take-home assessment for Squaretalk's Team Lead Fullstack
+role. It is an assessment project, not a Squaretalk product
+([brand asset sources](frontend/src/assets/brand/SOURCE.md)).
 
-| Layer | Stack |
-|---|---|
-| API | Laravel 13 · PHP 8.3 · Sanctum (SPA cookie auth) · Eloquent · Policies · Form Requests · API Resources |
-| Data | MySQL 8.4 · Redis 7 (cache, rate limiting, queue) |
-| UI | React 19 · Redux Toolkit + RTK Query · TypeScript · React Router · Vite |
-| Tooling | PHPUnit · PHPStan/Larastan (level 7) · Pint · Vitest + Testing Library + MSW · oxlint |
-| Delivery | Docker Compose · GitLab CI |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/contacts-dark.png">
+  <img src="docs/screenshots/contacts-light.png" alt="The contacts list: status counts, search, filters, and customers sorted by last contact" width="100%">
+</picture>
 
-Further reading: [ARCHITECTURE.md](ARCHITECTURE.md) (production scale and the incident
-scenario), [DECISIONS.md](DECISIONS.md) (eight engineering decisions and their trade-offs),
-[AI_USAGE.md](AI_USAGE.md).
+**[Try it in your browser](https://contact-center-console.pages.dev/contacts)**: no
+install, no password, pick a role and click around.
 
-### For reviewers: a 10-minute tour
+> That link is a UI preview. It runs on sample data inside your browser, with no server.
+> The full application (Laravel, MySQL, Redis) starts with one command, [below](#run-it-locally).
 
-The five guarantees the design is built around, where each lives, and the test that fails
-if it breaks:
+## What it does
 
-| Guarantee | Where | Proven by |
-|---|---|---|
-| An agent can never read or change another agent's contact, through any endpoint | `ContactPolicy`, `Contact::visibleTo()`, re-checks on the locked row | `AuthorizationTest`, `scripts/smoke-test.sh` |
-| A retried "add interaction" never creates a duplicate | `InteractionRecorder` + unique `(contact_id, idempotency_key)` | `InteractionTest`, `ConcurrencyTest` (6 processes, one key) |
-| A save based on an old version never silently overwrites a newer one | `ContactUpdater` (row lock + version check) | `ContactWriteTest`, `ConcurrencyTest` (6 simultaneous saves, exactly one wins) |
-| The contacts list stays fast with millions of interactions | `contacts.last_interaction_at` + keyset pagination | `ContactListTest`, `backend/benchmarks/` (measured at 250k / 2M) |
-| Redis can fail without breaking the app | failover cache stores, login throttling in MySQL | `RedisFailureTest` |
+### Find a customer, log the call
 
-Then: `docker compose up --build`, sign in at http://localhost:5173 (credentials below),
-and run `./scripts/smoke-test.sh` to check the running stack over real HTTP.
+Search by name, email, phone or company. Filter by status or by last contact. Log a call,
+email, SMS or chat in one line, and it lands at the top of the customer's history.
 
----
+<img src="docs/screenshots/log-a-call.png" alt="A customer page: contact details on the left, a call note just saved at the top of the history" width="100%">
 
-## Prerequisites
+### Two people edit the same customer, and nobody loses work
 
-- Docker with Docker Compose v2 (Docker Desktop, or Docker Engine 24+)
-- Free host ports **5173, 8080, 3307, 6380** (bound to `127.0.0.1` only)
+Noa changes the status while a colleague changes the company. The second save is not
+allowed to overwrite the first. Noa sees both changes side by side and chooses.
+**Keep mine** puts only her change on top of the colleague's, so both survive.
 
-Nothing else. PHP, Composer, Node and MySQL all run in containers.
+<img src="docs/screenshots/edit-conflict.png" alt="The conflict panel: changed by someone else (company) next to your unsaved changes (status), with Keep mine and Use theirs" width="560">
 
----
+### A retried save is stored once
 
-## Quick start
+Networks drop replies. If a call note was saved but the browser never heard back, pressing
+Retry must not log the call twice.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    participant D as MySQL
+    B->>A: Save call note (key 7f3a)
+    A->>D: Insert note with key 7f3a
+    A--xB: Reply lost on the way back
+    Note over B: Could not confirm. The draft and its key are kept.
+    B->>A: Retry (same key 7f3a)
+    A->>D: Key 7f3a already exists for this customer
+    A->>B: Here is the note you already saved
+```
+
+The database enforces it with a unique key per customer, so it holds even when two copies
+of the request arrive at the same moment.
+
+### Agents see their customers, team leads see everyone
+
+A team lead also gets the unassigned customers, and can reassign, archive and restore.
+The API enforces this, not only the screen: an agent asking for someone else's customer
+gets "not found".
+
+<table>
+  <tr>
+    <td width="72%"><img src="docs/screenshots/team-lead.png" alt="The team lead's list: all 600 customers with an Agent column and an Archived filter"></td>
+    <td width="28%"><img src="docs/screenshots/phone.png" alt="The same list on a phone"></td>
+  </tr>
+  <tr>
+    <td align="center">Team lead view</td>
+    <td align="center">On a phone</td>
+  </tr>
+</table>
+
+## Run it locally
+
+### Prerequisites
+
+Git and Docker with Compose v2. Keep ports **5173, 8080, 3307 and 6380** free. PHP,
+Composer, Node and the databases all run in containers.
+
+### Setup
 
 ```bash
-git clone <this repository>
-cd <repository>
+git clone https://github.com/DavidBendahan/contact-center-console.git
+cd contact-center-console
 docker compose up --build
 ```
 
-Then open **http://localhost:5173** and sign in with a seed account (below).
+Open **http://localhost:5173**. The first start takes a few minutes. Later starts keep
+your data.
 
-The first start takes a few minutes (image build, `composer install`, `npm ci`). The `app`
-container then bootstraps itself, in this order, on every start:
+### What the first start does
 
-1. creates `backend/.env` from `.env.example` if it does not exist
-2. runs `composer install` if `vendor/` is missing
-3. generates `APP_KEY` if it is empty
-4. waits for MySQL (up to 2 minutes, then exits with a clear message), then runs
-   `php artisan migrate --force`
-5. seeds demo data **only if there are no users yet**, in one transaction, so a restart
-   never wipes your changes and a failed seed leaves nothing half-written
-6. marks itself ready (a marker inside the container plus a php-fpm check, so a marker
-   left by an earlier run can never count); Compose starts nginx and the queue worker
-   only once `app` is healthy
+The `app` container sets itself up, on every start:
 
-`composer install` also reruns when `composer.lock` is newer than the installed
-dependencies, so pulling a branch with new packages does not run against a stale `vendor/`.
+1. creates `backend/.env` from `.env.example` and generates the app key, if missing
+2. installs the PHP dependencies if needed
+3. waits for MySQL, then runs the migrations (`php artisan migrate --force`)
+4. seeds the sample data only when there are no users yet, so a restart never wipes
+   your changes
 
-### Services and ports
+MySQL's own first start also creates a separate test database and a restricted test
+account (`docker/mysql/init.sql`).
 
-| Service | URL / port | Purpose |
-|---|---|---|
-| `frontend` | http://localhost:5173 | Vite dev server with hot reload. Proxies `/api` and `/sanctum` to nginx, so the browser only ever talks to one origin |
-| `nginx` | http://localhost:8080 | Serves the Laravel API (`/api/*`, health check at `/up`) |
-| `app` | (internal, 9000) | PHP-FPM. Owns migrations and seeding |
-| `worker` | (internal) | `php artisan queue:work redis` (runs reconciliation batches) |
-| `mysql` | 127.0.0.1:**3307** | `contact_center` (app, user `app` / `secret`) and `contact_center_test` (tests, user `app_test` / `secret_test`, which can reach only the test database) |
-| `redis` | 127.0.0.1:**6380** | Cache, rate limiting, queue |
+| Service | On your machine |
+|---|---|
+| UI (Vite) | http://localhost:5173 |
+| API (nginx + PHP-FPM) | http://localhost:8080 |
+| MySQL | 127.0.0.1:3307 |
+| Redis | 127.0.0.1:6380 |
 
-Host ports avoid 3306/6379 so a locally installed MySQL or Redis does not stop the stack
-from starting, and every port is bound to `127.0.0.1` so the database and an
-unauthenticated Redis are not reachable from the rest of your network.
+### Seed credentials
 
-There is no scheduler container: nothing needs to run on a timer (DECISIONS 2).
-
----
-
-## Seed credentials
-
-All seed accounts use the password **`password`** (local development only).
+Every seeded account uses the password **`password`**. Local development only.
 
 | Role | Email | Name |
 |---|---|---|
 | Team lead | `lead@example.com` | Tamar Levi |
 | Agent | `agent@example.com` | Noa Cohen |
-| Agent | `agent2@example.com` … `agent5@example.com` | Yossi, Dana, Omer, Shira |
+| Other agents | `agent2@example.com` to `agent5@example.com` | Yossi, Dana, Omer, Shira |
 
-The seeder creates 600 contacts and about 6,000 interactions spread over the last year.
-About 8% of contacts are unassigned (visible to the team lead only) and about 7% have
-never been contacted, so the "most recent interaction" sort and its empty case are both
-visible. The random generator is seeded, so names, owners and counts are the same on every
-machine; dates are generated relative to the moment you seed, so they shift with the day.
+The seed creates 600 made-up customers and a few thousand interactions. Names and owners
+are the same on every machine. Dates are relative to the moment you seed.
 
----
+## Three things to try
 
-## Things worth trying in the UI
+1. **The daily work.** Sign in as Noa. Search, change a status from the list, open a
+   customer and add a call note.
+2. **An edit conflict.** Sign in as Noa in a normal window and in a private window, and
+   open the same customer in both. Change Company in one and Status in the other, then
+   save both. The second save asks you to compare. Choose **Keep mine**, check the form,
+   save again: both changes are there.
+3. **A retry.** Take the browser offline (DevTools, Network), add an interaction,
+   go back online and press **Retry**. This shows recovery from a request that never left.
+   The harder case, where the save succeeded and only the reply was lost, is covered by
+   tests (`InteractionTest`, `ConcurrencyTest`, `AddInteractionForm.test.tsx`).
 
-| To see | Do this |
-|---|---|
-| Server-side search, filters, keyset pagination | Contacts list: type in search (debounced), change status / agent / sort, page with Next / Previous. **Refresh** restarts from the top |
-| Agent scoping | Sign in as `agent@example.com`: only Noa's contacts. Open another agent's contact by URL: "Not found" |
-| Concurrent-edit protection | Open the same contact in two browsers (e.g. one normal, one private window). Change *different* fields in each and save both. The second save shows what the other person changed; "Keep mine" keeps both people's edits. Change the *same* field and you choose |
-| Retry-safe interaction creation | In dev tools, block the request URL `*/interactions` (Network → Block request URL) or throttle to "Offline", add an interaction, then unblock and press **Retry**. The draft stays locked while unconfirmed, even if you navigate to another contact and back, and one interaction is created, not two, because the same `Idempotency-Key` is resent. (Blocking stops the request before it reaches the server. A save that *did* commit but whose answer was lost is simulated by the frontend test `AddInteractionForm.test.tsx`; the server's side is `InteractionTest`.) |
-| Team lead tools | Sign in as `lead@example.com`: agent filter, "Unassigned", reassignment (with confirmation), archive and restore, "Archived" filter |
-| Session boundaries | Sign out and sign in as someone else in the same tab: no previous agent's contact, filter or draft is shown, even briefly. With two tabs open, sign in as someone else in one: the other notices (on its next focus at the latest) and clears the old identity's data |
+Then sign in as Tamar to see every customer, reassign one, archive it and restore it.
 
----
+## How it is built
 
-## Environment configuration
+```mermaid
+flowchart LR
+    B["Browser<br/>React, Redux Toolkit, TypeScript"] --> N[nginx]
+    N --> A["Laravel API<br/>PHP 8.3"]
+    A --> M[("MySQL 8.4<br/>source of truth")]
+    A -.-> R[("Redis 7<br/>cache, rate limits, queue")]
+    R -.-> W["Queue worker<br/>repair jobs"]
+    W --> M
+```
 
-`backend/.env.example` is the complete configuration with working local defaults. Docker
-Compose additionally injects `DB_HOST`, `DB_*` and `REDIS_HOST` for the container network.
+MySQL holds everything that must be right. Redis only speeds things up: if it goes down,
+the app keeps working from MySQL.
 
-| Variable | Default | Notes |
-|---|---|---|
-| `DB_HOST` / `DB_PORT` | `mysql` / `3306` | Compose service name, not `localhost` |
-| `DB_DATABASE` | `contact_center` | Tests always use `contact_center_test` (see "Tests") |
-| `SESSION_DRIVER` | `database` | Sessions in MySQL so a Redis outage does not log everyone out |
-| `SANCTUM_STATEFUL_DOMAINS` | `localhost:5173,…` | Origins that get cookie auth. If the SPA is served from anywhere else, add it here or login returns 401/419 |
-| `SESSION_DOMAIN` | `localhost` | Must match the host the browser uses |
-| `CACHE_STORE` | `redis_or_compute` | Redis, failing over to "no cache" (compute from MySQL). DECISIONS 6 |
-| `CACHE_LIMITER_STORE` | `redis_or_database` | API rate limits in Redis, failing over to MySQL so throttling stays on |
-| `CACHE_LOGIN_LIMITER_STORE` | `database` | Login throttling, kept in MySQL only so a Redis outage cannot reset or split its counters |
-| `QUEUE_CONNECTION` | `redis` | Used by the `last_interaction_at` reconciliation jobs |
-| `VITE_PROXY_TARGET` | `http://nginx` (Compose) | Where the Vite dev server proxies `/api` |
+Two rules do most of the work:
 
-No secrets are committed. `backend/.env` is gitignored, and every value in
-`.env.example` is a throwaway local-development value.
+- **Retry safety.** Each draft gets an `Idempotency-Key`. A unique constraint on
+  `(contact_id, idempotency_key)` makes a second row impossible. A matching retry gets the
+  original interaction back. The same key with different content is rejected.
+  [Decision 3](DECISIONS.md#3-interaction-creation-idempotency-keys-enforced-by-the-database).
+- **Edit safety.** A save carries the version the form opened with. The API checks it
+  under a short row lock and answers with a conflict instead of overwriting.
+  [Decision 4](DECISIONS.md#4-concurrent-editing-optimistic-locking-saved-under-a-short-row-lock).
 
----
+## Test commands
+
+With the stack running:
+
+```bash
+docker compose exec app php artisan test
+docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G
+docker compose exec app ./vendor/bin/pint --test
+
+docker compose exec frontend npm test
+docker compose exec frontend npm run typecheck
+docker compose exec frontend npm run lint
+docker compose exec frontend npm run build
+
+./scripts/smoke-test.sh    # needs Bash and curl on your machine
+```
+
+The tests cover permissions, retry safety, concurrent edits, session changes, pagination
+and Redis failure. The backend concurrency tests use separate PHP processes and real MySQL
+connections. Tests run in their own database with their own restricted account, so they
+cannot touch your demo data.
+
+[GitLab CI](.gitlab-ci.yml) defines install, quality, test and build stages. Its commands
+were run locally. The pipeline itself has not run on a GitLab runner.
 
 ## Commands
 
 ```bash
-docker compose up --build -d            # start everything in the background
-docker compose logs -f app worker       # follow API and queue logs
-docker compose down                     # stop
-docker compose down -v                  # stop and delete the database and node_modules volumes
-
-docker compose exec app php artisan migrate                 # run new migrations
-docker compose exec app php artisan migrate:fresh --seed    # reset to the demo data
-docker compose exec app php artisan db:seed                 # seed an empty database
-
-# Recompute contacts.last_interaction_at for every contact, in batches of 500 ids
-# (queued on Redis for the worker; --sync runs inline without Redis; --chunk changes the size)
-docker compose exec app php artisan contacts:reconcile-last-interaction
-docker compose exec app php artisan contacts:reconcile-last-interaction --sync --chunk=2000
-
-# Reproduce the numbers in ARCHITECTURE.md: see backend/benchmarks/README.md. In short,
-# load 250k contacts and 2M interactions into a separate *_bench database, then:
-docker compose exec -e DB_DATABASE=contact_center_bench app php benchmarks/run.php
-docker compose exec app php benchmarks/concurrency.php    # 8 processes on one contact (uses the test DB)
+docker compose up --build -d                               # start in the background
+docker compose logs -f app worker                          # follow API and worker logs
+docker compose down                                        # stop, keep the data
+docker compose exec app php artisan migrate                # run new migrations by hand
+docker compose exec app php artisan migrate:fresh --seed   # reset the demo data (deletes your changes)
+docker compose down -v                                     # remove everything, start clean
 ```
 
----
+## Environment configuration
 
-## Tests and checks
+[backend/.env.example](backend/.env.example) has working local defaults. Startup creates
+`backend/.env` and generates the app key if needed.
 
-```bash
-# Backend: 87 tests (77 feature + 10 unit) against MySQL and Redis
-docker compose exec app php artisan test
-docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
-docker compose exec app ./vendor/bin/pint --test                         # code style
+| Setting | Local behaviour |
+|---|---|
+| `DB_HOST` / `DB_PORT` | `mysql` / `3306` inside Docker (your machine sees port 3307) |
+| `SESSION_DRIVER` | `database`, so a Redis outage signs nobody out |
+| `SESSION_DOMAIN`, `SANCTUM_STATEFUL_DOMAINS` | Set for localhost. Change both for another hostname |
+| `CACHE_STORE` | `redis_or_compute`: Redis, otherwise computed from MySQL |
+| `CACHE_LIMITER_STORE` | `redis_or_database`: API throttling falls back to MySQL |
+| `CACHE_LOGIN_LIMITER_STORE` | `database`: login throttling always in MySQL |
+| `QUEUE_CONNECTION` | `redis`, for the repair jobs |
+| `VITE_PROXY_TARGET` | `http://nginx` in Compose. The UI proxies API calls |
 
-# Frontend: 51 tests
-docker compose exec frontend npm test            # Vitest (component tests with MSW)
-docker compose exec frontend npm run typecheck   # tsc
-docker compose exec frontend npm run lint        # oxlint
-docker compose exec frontend npm run build       # production build
-
-# The running stack, over real HTTP (sessions, CSRF, nginx, Redis): 19 checks, bash + curl only
-./scripts/smoke-test.sh
-```
-
-**Keeping tests away from your demo data** takes three independent layers:
-1. `phpunit.xml` forces the test database, a test-only MySQL account and its own Redis
-   databases (14 and 15) and key prefix, overriding what Docker injects, and blanks `DB_URL`.
-2. That account, `app_test`, can reach **only** `contact_center_test`
-   (`docker/mysql/init.sql`), so even a bug in test code cannot drop or truncate the demo
-   database: MySQL refuses.
-3. Before anything destructive (and in the concurrency test's cleanup too), the tests check
-   the database the connection is actually using (`SELECT DATABASE()`), not just the
-   configuration.
-
-If your MySQL volume was created before the `app_test` account existed, recreate it with
-`docker compose down -v` (this deletes the demo data, which is reseeded on the next start).
-
-The same checks are defined for GitLab CI (`.gitlab-ci.yml`): install → quality (Pint,
-PHPStan, tsc, lint) → test (PHPUnit against MySQL 8.4 and Redis 7 services, Vitest; JUnit
-reports) → build. Downloads in CI are verified (Composer installer signature, phpredis
-checksum). CI uses the same `app_test` account. The pipeline has not been run on a GitLab
-runner (the repository is on GitHub): its job commands were run locally, and the backend
-tests also against a fresh MySQL 8.4 configured like the CI service.
-
-What the tests cover, in short:
-
-- **Backend.**
-  - Login, wrong password vs unknown email, all three login throttles, logout.
-  - Agent scoping on list, stats and detail; ids cannot be probed through any endpoint
-    (identical 404s for a foreign contact and a missing one, even with malformed bodies).
-  - Team-lead-only actions; the agent-cannot-assign rule (including `null`).
-  - Optimistic locking: 409 with the current record; reassignment and archive bump the
-    version; an agent who lost a contact gets 404, not its contents.
-  - Search (case, phone formatting, literal `%`), filters, and a property test that walking
-    every keyset page visits every row exactly once for every sort and direction; the
-    live-order contract in both directions (a moved row skipped, or shown again); malformed
-    and mismatched cursors (unit).
-  - Idempotent interaction creation: replay, different payload, another user's key, missing
-    key, a replay after the agent lost the contact (refused), database-level uniqueness;
-    back-dated interactions; a write sent for a user who is no longer the session's user
-    (another tab signed in as someone else) refused with 409, reads included, before
-    route-model binding.
-  - **Real concurrency**: OS processes with their own MySQL connections, released
-    together: logging on one contact (InnoDB's own deadlock counter stays at 0, correct
-    `last_interaction_at`), sending one key at once (one row, same id everywhere), and
-    reconciliation racing live writers. Timeline reads are scoped to visible contacts in the
-    same query.
-  - Redis: real caching and invalidation, a refused connection, a server that never answers
-    (a whole authenticated request stays under 1.5 s thanks to the circuit breaker), the
-    breaker going back to Redis when it recovers, API throttling still answering 429 over
-    the limit through failover,
-    login throttling unaffected by Redis.
-  - Reconciliation; the error envelope (401, 403, 404, 405 with `Allow`, 422, a sanitised
-    500) and the request id round trip.
-- **Frontend.**
-  - A save that commits but whose response is lost, retried with the same key, answered
-    200, one interaction; still locked after a following 429; a draft surviving its form
-    unmounting; a new key after a definite rejection.
-  - The 409 conflict flow end to end against a mock that applies real PATCH bodies: the
-    other agent's change survives "Keep mine". A save answered 404 removes the record from
-    the page; a transient refresh failure keeps it.
-  - Session expiry, an identity switch (another tab) and a role change clearing cached data
-    and drafts; protected screens hidden while another tab's change is verified; a late
-    answer after logout not recreating a draft; a failed background revalidation not
-    signing out; a failed sign-out not pretending.
-  - A draft whose save is still in flight staying locked when the form remounts; a 404
-    followed by a failed refetch, an older load or a late mutation response not bringing
-    the record back; a revoked contact hidden from cached list pages.
-  - Cross-tab identity: an `/auth/me` answer sent before an identity check cannot end it;
-    a second identity change during the first check, and a 401 from a request sent before
-    it, cannot unlock or end the new identity; every request carries the acting user, kept
-    across a 419 retry, and an answer that outlived its identity is dropped; a "session
-    changed" refusal starts a check; a revocation not undone by a load already running when
-    the 404 arrived, and undone by a later list that returns the contact;
-    a reassignment confirmed against the version shown when the dialog opened; a success
-    status with an unreadable body treated as "may have been saved".
-  - Refresh really refetching page one; timeline pages rebuilt when a page boundary moves;
-    a hung CSRF refresh aborted; an older contact version never overwriting a newer one;
-    the keyset cursor stack resetting when filters change.
-
----
-
-## API overview
-
-All endpoints are under `/api`, JSON only, and authenticated by session cookie unless
-noted. Every error Laravel renders (with `APP_DEBUG=false`) has the same shape; debug mode
-shows Laravel's own error page, and errors nginx produces itself (502/504) are plain:
-
-```json
-{ "message": "Human readable", "code": "machine_readable", "errors": { "field": ["…"] }, "request_id": "uuid" }
-```
-
-An edit conflict (409 `edit_conflict`) also carries `current` (the record as it is now).
-Every response has `X-Request-Id`. Requests may send `X-Expected-User: <user id>` (the SPA
-does on every request except `/auth/me` and login); if the session now belongs to someone
-else, the request is refused with 409 `session_user_changed` and nothing is read or saved.
-
-| Method | Path | Who | Notes |
-|---|---|---|---|
-| POST | `/auth/login` | anyone | After `GET /sanctum/csrf-cookie`. 5/min per email+IP, 20/min per email, 50/min per IP (counted in MySQL) |
-| GET | `/auth/me` | signed in | |
-| POST | `/auth/logout` | signed in | 204 |
-| GET | `/contacts` | all | `search`, `status`, `agent_id` (id or `unassigned`), `contacted` (`today`/`week`/`quiet`/`never`), `sort` (`last_interaction_at`/`created_at`/`status`/`name`), `direction`, `per_page` ≤ 100, `cursor`, `archived` (team lead) |
-| GET | `/companies` | all (own scope) | Company names already in use, for the contact form's company picker: `search` (name prefix, ≤ 100 chars), 8 at most, alphabetical. Company stays free text on the contact |
-| GET | `/contacts/stats` | all | Per-status counts for the same scope and agent filter; ignores `search` and `status` (cached 30 s) |
-| POST | `/contacts` | all | An agent's contact is always their own (sending `assigned_agent_id` is a 422); a team lead may assign or leave it unassigned |
-| GET | `/contacts/{id}` | owner / lead | 404 for anyone else |
-| PATCH | `/contacts/{id}` | owner / lead | Send only changed fields plus `version`. 409 + `current` on conflict |
-| DELETE | `/contacts/{id}` | lead | Archive (soft delete). 204 |
-| POST | `/contacts/{id}/restore` | lead | |
-| PUT | `/contacts/{id}/assignment` | lead | `{ agent_id: number \| null, version: number }` |
-| GET | `/contacts/{id}/interactions` | owner / lead | Newest first, keyset `cursor` |
-| POST | `/contacts/{id}/interactions` | owner / lead | Header `Idempotency-Key: <uuid>` required. 201 created; 200 + `Idempotent-Replayed: true` on a retry; 422 `idempotency_key_reused` if the key comes back with a different request |
-| GET | `/agents` | lead | Agent directory (cached) |
-
-The contact, interaction and agent endpoints are limited to 240 requests per minute per
-user. `/auth/me` and `/auth/logout` are outside that limit (they are cheap and must keep
-working when a user has hit it).
-
----
-
-## Project layout
-
-```
-backend/                     Laravel API
-  app/Http/Controllers/Api/  thin controllers: delegate to a service, return a Resource
-  app/Http/Requests/         authorization (first) and validation
-  app/Http/Resources/        response shapes
-  app/Policies/              record-level authorization
-  app/Services/              ContactUpdater (locked, versioned writes), InteractionRecorder
-                             (idempotent insert), list query, cached stats and directory
-  app/Support/               keyset pagination and cursor
-  app/Jobs, Console/         last_interaction_at reconciliation (queue) and the volume generator
-  bootstrap/app.php          middleware and the centralized error envelope
-  database/                  migrations (with index rationale inline), factories, seeder
-  scripts/                   concurrency-stress.php (used by the concurrency tests)
-  benchmarks/                reproducible query and concurrency measurements, with recorded results
-  tests/Feature, tests/Unit  the backend test suite
-frontend/src/
-  api/                       base API (CSRF, 401/419 handling), shared types, error normalisation
-  app/                       store factory, session listener, typed hooks
-  features/auth|contacts|interactions|agents   one folder per feature: API slice, state, components, tests
-  components/                shared UI (error banner, spinner, confirm dialog, layout)
-docker/                      PHP image, entrypoint, nginx and MySQL init
-```
-
----
+All published ports bind to `127.0.0.1` only.
 
 ## Assumptions
 
-Decisions the brief left open. Each one is a choice, not an oversight.
+Choices the brief left open.
 
-- **Two roles.** A team lead can do everything an agent can, on every contact.
-- **Archive is the delete.** `DELETE /contacts/{id}` sets `archived_at` (Laravel soft
-  delete). Archived contacts disappear from lists, stay reachable by the team lead,
-  are read-only until restored, and keep their full interaction history. There is no
-  hard delete through the API.
-- **Unassigned contacts are visible only to team leads.** The stricter reading of
-  "contacts assigned to them". A shared pool for agents is a product decision.
-- **Agents can create contacts**, which are always assigned to themselves. Only a team
-  lead chooses or changes the owner, and only through the assignment endpoint.
-- **Interactions are append-only.** No edit or delete endpoint: a support timeline that
-  can be rewritten is not a record of what happened.
-- **An interaction may be back-dated** (logging a call after it ended), from 2000 up to now
-  plus five minutes of clock-skew tolerance. A back-dated interaction never moves the
-  contact's "last interaction" backwards.
-- **Edits, reassignment, archive and restore change the contact's `version`**; logging an
-  interaction does not, so it never causes an edit conflict.
-- **Search** is a case-insensitive substring match on name, email and company. A term that
-  looks like a phone number (digits and `+ - ( ) . space`, at least 3 digits) also matches
-  the phone ignoring formatting (`054-558 1234` vs `0545581234`).
-- **Times are stored in UTC** and shown in the browser's timezone.
-
----
+- Agents create customers assigned to themselves. Only team leads assign or reassign, and
+  only they see unassigned customers.
+- Delete means archive. History stays, and an archived customer is read-only until restored.
+- Interactions are append-only. They can be back-dated (from 2000 up to now plus five
+  minutes for clock skew).
+- Edits, reassignment, archive and restore change the version. Logging an interaction
+  does not, so it never causes an edit conflict.
+- Times are stored in UTC and shown in the browser's timezone.
+- An interaction's timestamp is `occurred_at`. The type `phone` is shown as "Call".
 
 ## Known limitations
 
-Named here rather than left to be found.
+- **Search scans.** It matches part of a name, email or company, and phone numbers
+  whatever their formatting, but not across country codes (`054…` does not find
+  `+972-54…`). For a team lead it can scan the whole table.
+- **Pages follow the live order.** Next and Previous, no page numbers. A customer who
+  moves while you browse can be skipped or shown again. Refresh starts from the top.
+- **Status counts** are cached for 30 seconds on the server.
+- **An unsent call note survives moving around the app, not a full reload.** Notes are
+  never written to browser storage. Unsaved edits to a customer's details are kept for
+  the browser tab and cleared at sign-out.
+- **Rate-limit counters** are not carried over if Redis fails over to MySQL. Login
+  throttling is unaffected.
+- **No staff management screen.** Users come from the seeder.
+- **Development setup only.** Debug is on and Vite serves the UI. No production image,
+  no deployment stage.
 
-- **Search is a scan for team leads at full scale.** `LIKE '%term%'` cannot use a B-tree
-  index: 604 ms worst case over 250k contacts. Inside one agent's scope it is bounded
-  by their contacts. ARCHITECTURE 2 has the measurement and the FULLTEXT plan.
-- **Phone matching is formatting-insensitive but not country-code aware.** `054…` does
-  not match a number stored as `+972-54…`. Production would store numbers in E.164
-  (e.g. with libphonenumber) and normalise the query the same way.
-- **Pagination follows the live order, not a snapshot.** A contact whose "last
-  interaction" changes while you page can be skipped (newest-first order) or shown again
-  (oldest-first order); **Refresh** restarts from the top. Next/previous, no numbered pages
-  (DECISIONS 1).
-- **Status badge counts are cached for 30 seconds on the server** by design (DECISIONS 6);
-  the page refetches them on window focus, reconnect and Refresh, not on a timer.
-- **Interaction drafts are kept in memory only.** An unconfirmed draft survives navigating
-  within the app but not a full page reload (notes about customers are not written to
-  browser storage). Retrying after a reload is still safe on the server side only if the
-  same key is sent, which a reloaded page cannot do.
-- **API rate-limit counters are not carried over if Redis fails over to MySQL** (throttling
-  stays on; login throttling is unaffected because it is in MySQL anyway).
-- **No user management UI.** Staff are created by the seeder or `php artisan tinker`.
-- **Development containers only.** Code is bind-mounted, `APP_DEBUG=true`, and Vite
-  serves the frontend. A production image would bake in the code, run `config:cache` /
-  `route:cache`, serve the built SPA from nginx and turn debug off (ARCHITECTURE 7).
-- **No deployment.** The pipeline installs, checks, tests and builds; it does not deploy,
-  as the brief allows.
+## For reviewers: where each requirement lives
+
+| Assessment item | Where to look | Held in place by |
+|---|---|---|
+| 1. Login and roles, enforced by the backend | `ContactPolicy`, `Contact::visibleTo()`, Sanctum | `AuthenticationTest`, `AuthorizationTest` |
+| 2. Contacts API | `routes/api.php`, `ContactController`, Form Requests, API Resources | `ContactWriteTest` |
+| 3. List: search, filters, sorts and paging on the server | `ContactListQuery`, `KeysetPaginator` | `ContactListTest` |
+| 4. Contact details and timeline, newest first | `InteractionController`, `ContactDetailPage.tsx` | `InteractionTest`, `InteractionTimeline.test.tsx` |
+| 5. A retry does not duplicate an interaction | `InteractionRecorder`, unique `(contact_id, idempotency_key)` | `InteractionTest`, `ConcurrencyTest`, `AddInteractionForm.test.tsx`, [Decision 3](DECISIONS.md#3-interaction-creation-idempotency-keys-enforced-by-the-database) |
+| 6. Concurrent editing | `ContactUpdater`, `ContactForm.tsx` | `ContactWriteTest`, `ConcurrencyTest`, `ContactDetailPage.test.tsx`, [Decision 4](DECISIONS.md#4-concurrent-editing-optimistic-locking-saved-under-a-short-row-lock) |
+| Database: keys, indexes, constraints, seed data | `backend/database/migrations`, `DatabaseSeeder` | [ARCHITECTURE.md](ARCHITECTURE.md), section 2, explains every index |
+| Redis: use, expiry, failure | cache, API rate limits, queue | `RedisFailureTest`, [Decision 6](DECISIONS.md#6-redis-what-it-is-used-for-and-what-happens-without-it) |
+| Error handling | one error envelope with stable codes | `ErrorEnvelopeTest` |
+| Docker | `docker-compose.yml`, `docker/` | [Run it locally](#run-it-locally) |
+| GitLab CI | `.gitlab-ci.yml` | commands run locally, not yet on a GitLab runner |
+| Scale, incident, decisions, AI use | `ARCHITECTURE.md`, `DECISIONS.md`, `AI_USAGE.md` | |
+
+## More detail
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): what changes at production scale, the measurements,
+  and how to investigate a slow Contacts page.
+- [DECISIONS.md](DECISIONS.md): eight engineering decisions and what each one costs.
+- [AI_USAGE.md](AI_USAGE.md): which AI tools were used, how the work was reviewed, and
+  what was corrected.
+- [docs/REFERENCE.md](docs/REFERENCE.md): the API table, project layout, test safety
+  layers and the longer notes on assumptions and limits.
+
+The API lives in `backend/`. React features live in `frontend/src/features/`.

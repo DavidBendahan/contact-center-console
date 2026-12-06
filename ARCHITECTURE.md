@@ -12,8 +12,29 @@ would add: APM with p95 per endpoint, the slow-query log, two app containers, a
 FULLTEXT index once team-lead search becomes a workflow, and a load test to confirm the
 capacity estimate. Section 11 is the incident investigation.
 
-**About the numbers.** All numbers were measured on this code, none are estimates. The data:
-250,600 contacts and 2,005,995 interactions on MySQL 8.0.46. Query numbers come from
+**About the numbers.** Three kinds of number appear below, and they are kept apart:
+
+| Kind | What it is | Example |
+|---|---|---|
+| **Target** | The brief's production scenario. Not reproduced here | 250k contacts, 10M interactions, 100 agents, ~30 requests/s |
+| **Measured** | Run on this code with `backend/benchmarks/` or the test suite | First list page 0.29 to 0.69 ms; OFFSET at depth 200k 394 ms |
+| **Estimated** | Reasoning from measurements, to be confirmed by a load test | PHP-FPM workers needed at 30 requests/s (section 7) |
+
+The measured data: 250,600 contacts and 2,005,995 interactions (about a fifth of the
+10M target) on MySQL 8.0.46, and a second run on MySQL 8.4.13 for the sorts added later.
+
+```mermaid
+flowchart LR
+    B["Browser<br/>React, Redux Toolkit"] --> N[nginx]
+    N --> A["Laravel API<br/>PHP-FPM"]
+    A --> M[("MySQL<br/>source of truth")]
+    A -.-> R[("Redis<br/>cache, rate limits, queue")]
+    R -.-> W["Queue worker"]
+    W --> M
+```
+
+Everything that must be correct lives in MySQL; Redis only makes things faster or
+smoother, and the app keeps working without it (section 10). Query numbers come from
 `backend/benchmarks/run.php`: for the main SQL statement each part of the app issues, it
 records `EXPLAIN ANALYZE` and the median of 7 warm runs (statement timings, not whole
 requests; results in `backend/benchmarks/results/`). A few HTTP timings come from the real
@@ -247,7 +268,7 @@ Would add before production:
 |---|---|
 | MySQL down | 500 with the standard envelope and request id; the UI shows a retryable error. The app cannot answer correctly without its source of truth, so it fails fast. The container bootstrap gives up after 2 minutes with an actionable message instead of hanging |
 | Redis down or hung | Cache recomputes from MySQL; a hung Redis costs one 0.5 s timeout per request, then a circuit breaker skips it; API throttling continues in MySQL; login throttling is in MySQL anyway; sessions unaffected; queue dispatch fails with a message and `--sync` works |
-| PHP-FPM down or restarting | nginx answers 502 or 504 within 3 s (`fastcgi_connect_timeout`); the UI shows "The server is not reachable right now" with Try again (measured: 3.5 s, was 15 s before the timeout was set) |
+| PHP-FPM down or restarting | Two different cases. If nginx cannot connect at all, it answers 502 within `fastcgi_connect_timeout` (3 s); measured with PHP-FPM stopped: 3.5 s end to end, was 15 s before the setting. If PHP-FPM accepts the connection and then stalls, `fastcgi_read_timeout` (60 s) applies between reads, so there is no total-request deadline from nginx; the UI's own 15 s request timeout is what bounds the wait. Either way the UI shows "The server is not reachable right now" with Try again |
 | Queue worker down | Reconciliation lags. The interactive path never depends on it |
 | Lock contention on a busy contact | Writers queue on the contact row; transient lock errors are retried up to 3 times |
 | A retried POST, or a response lost after commit | Idempotency key + fingerprint, checked under the contact lock: one interaction. The UI says "could not confirm", keeps the draft and its key (until a confirmed answer or Discard, whatever later attempts answer), and offers Retry or Discard |

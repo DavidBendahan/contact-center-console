@@ -12,6 +12,19 @@ it costs. Each names the code that implements it and the test that holds it in p
 7. [Authentication: Sanctum SPA cookies, not tokens](#7-authentication-sanctum-spa-cookies-not-tokens)
 8. [Frontend state: RTK Query for server state, slices for UI state](#8-frontend-state-rtk-query-for-server-state-slices-for-ui-state)
 
+**At a glance**
+
+| # | Problem | Choice | Main cost |
+|---|---|---|---|
+| 1 | Paging a 250k-row list | Keyset cursor over `(sort column, id)` | Next/Previous only; pages follow the live order |
+| 2 | Sorting by last interaction over 10M rows | Indexed `last_interaction_at`, kept current on write | One extra row update per interaction |
+| 3 | An HTTP retry must not log twice | Client `Idempotency-Key`, unique per contact in MySQL | Clients keep a key per draft; keys are stored |
+| 4 | Two editors, no silent overwrite | Version check under a short row lock, 409 with the current record | Same-field edits need a person to choose |
+| 5 | Agents only touch their own customers | Policies, a query scope, re-check on the locked row | Every write re-reads the row it locks |
+| 6 | A meaningful use of Redis | Cache and API rate limits, failing over to MySQL | Counters reset if Redis fails over |
+| 7 | SPA authentication | Sanctum session cookie (HttpOnly) with CSRF | Same-site deployment; CSRF handling |
+| 8 | Frontend state | RTK Query for server data, slices for UI state | Cache invalidation is declared by tags |
+
 ---
 
 ## 1. Pagination: keyset, not offset
@@ -23,6 +36,8 @@ expected to reach 250,000 rows.
 1. `LIMIT`/`OFFSET` (Laravel's `paginate()`): numbered pages, simple, and every page after
    the first makes MySQL read and discard all earlier rows. It also adds a `COUNT(*)`.
 2. Keyset ("seek") pagination: continue after the sort value and id of the last row seen.
+   The list offers four sorts, each with its own seek column: `created_at`,
+   `last_interaction_at`, `status_rank` (workflow order) and `name`.
 3. Laravel's `cursorPaginate()`: keyset underneath, but it does not handle a nullable sort
    column, and "most recent interaction" is nullable (never-contacted contacts).
 
@@ -38,9 +53,12 @@ exists, so there is no `COUNT(*)` on the list request.
   list, for example) falls back to a sort, which is acceptable because that set is small.
 - NULL handling is explicit. MySQL orders `NULL` as the smallest value; the seek
   predicates follow exactly that rule in both directions.
-- The cursor records the sort it was issued for and is validated on the way in (the value
-  must be a real `Y-m-d H:i:s` datetime, the id a positive integer). Reusing it under a
-  different sort is a 422, not silently skipped or repeated rows.
+- The cursor records the sort it was issued for and is validated on the way in, by sort:
+  a real `Y-m-d H:i:s` datetime for the two date sorts, a rank of 1 to 4 for status, a
+  name of at most 255 characters with no NUL byte for name; the id must be a positive
+  integer. Reusing a cursor under a different sort is a 422, not silently skipped or
+  repeated rows. Names are encoded as UTF-8, so a 255-letter Hebrew name still fits the
+  1,500-character cursor limit.
 
 **Trade-offs.**
 - **Pages follow the live order; they are not a snapshot.** If a contact's sort key
@@ -56,7 +74,8 @@ exists, so there is no `COUNT(*)` on the list request.
   from the cached stats endpoint).
 
 **Tests.** `test_keyset_pagination_visits_every_row_exactly_once` walks every page for
-both sorts and both directions over ties and the NULL block; `KeysetCursorTest` covers
+all four sorts and both directions over ties and the NULL block; forged cursor values are
+422 per sort; `KeysetCursorTest` covers
 malformed and mismatched cursors.
 
 ---
@@ -69,7 +88,11 @@ times larger than contacts.
 **Options.**
 1. `JOIN` + `GROUP BY` + `MAX(occurred_at)` at query time. Always correct; reads all
    2,005,995 interaction rows to return 26 (measured: 12.4 s; 1.5 s with other plans).
-2. A correlated subquery per row: the same work, harder to see.
+2. A correlated subquery per row (`SELECT MAX(occurred_at) … WHERE contact_id = c.id`):
+   with the `(contact_id, occurred_at)` index each lookup is cheap, but sorting by it still
+   needs the value for every candidate contact before the first 26 can be chosen, so it
+   grows with the number of contacts. Not measured here; I would expect it between
+   options 1 and 3.
 3. A denormalised, indexed `contacts.last_interaction_at`, maintained on write.
 4. A separate summary table: option 3 plus a join.
 
@@ -339,7 +362,8 @@ databases and key prefix, so they never read or overwrite a running app's cache.
 **Problem.** Authenticate a first-party React SPA against the Laravel API.
 
 **Options.** Sanctum tokens in `localStorage` (any XSS can steal and reuse them); JWTs
-(same storage problem, hard revocation); Sanctum's SPA mode: a normal Laravel session in
+(the usual SPA setup keeps them where JavaScript can read them, the same risk; kept in an
+HttpOnly cookie they work, but then revocation needs a server-side list anyway); Sanctum's SPA mode: a normal Laravel session in
 an HttpOnly cookie, with CSRF protection.
 
 **Choice.** SPA mode. `/sanctum/csrf-cookie`, then `/api/auth/login`. The session is
