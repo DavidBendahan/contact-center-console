@@ -28,8 +28,10 @@ export function Layout() {
   // Phone only: the navigation folds into a menu under the app bar.
   const [menuOpen, setMenuOpen] = useState(false)
   const isLead = user?.role === 'team_lead'
-  const onList = pathname === '/contacts'
-  const showingUnassigned = onList && filters.agentId === 'unassigned'
+  // Every /contacts route (list, a customer, New contact) belongs to the list it came from, so a
+  // sidebar item is always marked: the agent's list, or the lead's last list (All by default).
+  const inContacts = pathname === '/contacts' || pathname.startsWith('/contacts/')
+  const showingUnassigned = inContacts && filters.agentId === 'unassigned'
 
   async function onLogout() {
     setLogoutError(null)
@@ -78,7 +80,7 @@ export function Layout() {
             <span className="nav-heading">{isLead ? 'Team' : 'Workspace'}</span>
             {isLead ? (
               <>
-                <button type="button" className={onList && !showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('')}>
+                <button type="button" className={inContacts && !showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('')}>
                   <Icon name="users" size={18} />
                   All contacts
                 </button>
@@ -88,7 +90,7 @@ export function Layout() {
                 </button>
               </>
             ) : (
-              <Link to="/contacts" className={onList ? 'navlink active' : 'navlink'} onClick={() => setMenuOpen(false)}>
+              <Link to="/contacts" className={inContacts ? 'navlink active' : 'navlink'} onClick={() => setMenuOpen(false)}>
                 <Icon name="users" size={18} />
                 My contacts
               </Link>

@@ -72,7 +72,6 @@ kbd { font: 600 11px/1 Inter, sans-serif; color: var(--muted); border: 1px solid
 .navlink:hover { color: #fff; background: rgba(255, 255, 255, 0.05); }
 .navlink.active { background: var(--night-3); color: #fff; }
 .navlink.active .icon { color: var(--gold); }
-.navlink kbd { margin-left: auto; background: transparent; color: var(--night-muted); border-color: #2a3156; }
 .demo-guide { margin-top: auto; color: var(--gold); }
 .demo-guide .demo-dot { margin: 0 4px; }
 .demo-guide + .userchip { margin-top: 12px; }
@@ -336,7 +335,7 @@ input[aria-invalid='true'] { border-color: var(--danger); }
 
 /* Sign in */
 .login { min-height: 100vh; display: flex; background: var(--bg); }
-.login-art { flex: 1 1 50%; background: var(--night); color: #fff; padding: 120px 56px 48px; display: flex; flex-direction: column; justify-content: center; gap: 24px; position: relative; }
+.login-art { flex: 1 1 50%; background: var(--night); color: #fff; padding: 120px 56px; display: flex; flex-direction: column; justify-content: center; gap: 24px; position: relative; }
 .login-art > .brand { position: absolute; top: 48px; left: 56px; padding: 0; }
 .login-pitch { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
 .login-pitch h2 { font-size: 40px; line-height: 46px; font-weight: 600; }
@@ -379,7 +378,6 @@ input[aria-invalid='true'] { border-color: var(--danger); }
   .menu-toggle { display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: var(--r-s); border: 1px solid #2a3156; background: transparent; color: #fff; cursor: pointer; }
   .sidebar-body { display: none; padding: 12px 0 8px; gap: 12px; }
   .sidebar.open .sidebar-body { display: flex; }
-  .navlink kbd { display: none; }
   .userchip { margin-top: 0; }
   .content { padding: 16px 16px 40px; gap: 16px; }
   h1 { font-size: 24px; line-height: 30px; }
