@@ -55,6 +55,7 @@ Every non-trivial index, the query it serves, and what was measured:
 | `contacts (archived_at, created_at, id)` | Team lead by creation date; deep keyset pages | Page at depth 200,000: 0.49 ms |
 | `contacts (assigned_agent_id, archived_at, status_rank, id)` and `(archived_at, status_rank, id)` | Sort by status in workflow order (new, active, pending, resolved), agent and team lead | First page, MySQL 8.4.13 in Docker: agent 0.35 ms, team lead 0.29 ms, both an index lookup with no sort step |
 | `contacts (assigned_agent_id, archived_at, name, id)` and `(archived_at, name, id)` | Sort by name, agent and team lead | First page, MySQL 8.4.13: agent 0.39 ms, team lead 0.30 ms, index lookup, no sort step. Deep pages by name not measured |
+| `contacts (archived_at, company)` | Company picker (`GET /api/companies`): distinct names by prefix | Team lead 0.22 ms, agent 0.33 ms with a 3-letter prefix (`benchmarks/companies.php`). Matching any word inside the name measured 84 to 260 ms, so only a prefix is offered |
 | `interactions (contact_id, occurred_at, id)` | Timeline newest first; the per-contact `MAX()` in reconciliation | Busiest contact's first page, the controller's exact statement including the visibility subquery: 0.84 ms (an index lookup reading 21 rows) |
 | unique `interactions (contact_id, idempotency_key)` | Retry safety, enforced by the database (DECISIONS 3) | |
 | `users (role, name)` | Agent directory | |

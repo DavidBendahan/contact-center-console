@@ -201,6 +201,17 @@ export const handlers = [
     return HttpResponse.json({ data: users.filter((x) => x.role === 'agent').map(({ id, name }) => ({ id, name })) })
   }),
 
+  // Same contract as CompanyController: distinct names in the user's scope, by name prefix, 8 at most.
+  http.get('*/api/companies', ({ request }) => {
+    const u = actor(request)
+    if (u instanceof Response) return u
+    const rows = scope(u, new URLSearchParams(), readOverlay())
+    if (rows instanceof Response) return rows
+    const search = (new URL(request.url).searchParams.get('search') ?? '').trim().toLocaleLowerCase()
+    const names = [...new Set(rows.map((r) => r.company).filter((c): c is string => !!c && c.toLocaleLowerCase().startsWith(search)))]
+    return HttpResponse.json({ data: names.sort((a, b) => a.localeCompare(b)).slice(0, 8) })
+  }),
+
   http.get('*/api/contacts/stats', ({ request }) => {
     const u = actor(request)
     if (u instanceof Response) return u

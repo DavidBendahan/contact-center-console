@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AgentController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CompanyController;
 use App\Http\Controllers\Api\ContactAssignmentController;
 use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\InteractionController;
@@ -27,6 +28,7 @@ Route::prefix('auth')->group(function (): void {
 
 Route::middleware(['auth:sanctum', 'throttle:api', EnsureExpectedUser::class])->group(function (): void {
     Route::get('agents', [AgentController::class, 'index']);
+    Route::get('companies', [CompanyController::class, 'index']);
 
     Route::get('contacts/stats', [ContactController::class, 'stats']);
     Route::get('contacts', [ContactController::class, 'index']);

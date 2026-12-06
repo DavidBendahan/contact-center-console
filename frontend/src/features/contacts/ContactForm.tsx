@@ -6,6 +6,7 @@ import { Icon } from '../../components/Icon'
 import { StatusBadge } from '../../components/StatusBadge'
 import { STATUS_LABEL } from '../../lib/format'
 import { dropDraft, getDraft, putDraft } from '../../lib/formDrafts'
+import { CompanyCombobox } from '../../components/CompanyCombobox'
 
 export type FormValues = Pick<ContactInput, 'name' | 'email' | 'phone' | 'company' | 'status'>
 type Field = keyof FormValues
@@ -262,11 +263,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
             <input value={values.phone ?? ''} onChange={(e) => set('phone')(e.target.value)} maxLength={40} aria-invalid={!!fieldError('phone')} />
             {fieldError('phone') && <span className="field-error">{fieldError('phone')}</span>}
           </label>
-          <label>
-            Company
-            <input value={values.company ?? ''} onChange={(e) => set('company')(e.target.value)} maxLength={255} />
-            {fieldError('company') && <span className="field-error">{fieldError('company')}</span>}
-          </label>
+          <CompanyCombobox label="Company" value={values.company ?? ''} onChange={set('company')} error={fieldError('company')} />
           <label>
             Status
             <select value={values.status} onChange={(e) => set('status')(e.target.value as ContactStatus)}>

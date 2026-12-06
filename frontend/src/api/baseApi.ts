@@ -121,7 +121,7 @@ const baseQueryWithSession: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQu
 export const baseApi = createApi({
   reducerPath: 'api',
   baseQuery: baseQueryWithSession,
-  tagTypes: ['Contact', 'ContactList', 'ContactStats', 'Interactions', 'Agents', 'Me'],
+  tagTypes: ['Contact', 'ContactList', 'ContactStats', 'Interactions', 'Agents', 'Me', 'Companies'],
   // Revalidate what is on screen when the agent comes back to the tab or the network
   // returns, so a page left open does not keep showing stale contacts indefinitely.
   refetchOnFocus: true,

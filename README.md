@@ -174,12 +174,12 @@ docker compose exec app php benchmarks/concurrency.php    # 8 processes on one c
 ## Tests and checks
 
 ```bash
-# Backend: 82 tests (72 feature + 10 unit) against MySQL and Redis
+# Backend: 87 tests (77 feature + 10 unit) against MySQL and Redis
 docker compose exec app php artisan test
 docker compose exec app ./vendor/bin/phpstan analyse --memory-limit=1G   # static analysis, level 7
 docker compose exec app ./vendor/bin/pint --test                         # code style
 
-# Frontend: 45 tests
+# Frontend: 51 tests
 docker compose exec frontend npm test            # Vitest (component tests with MSW)
 docker compose exec frontend npm run typecheck   # tsc
 docker compose exec frontend npm run lint        # oxlint
@@ -288,6 +288,7 @@ else, the request is refused with 409 `session_user_changed` and nothing is read
 | GET | `/auth/me` | signed in | |
 | POST | `/auth/logout` | signed in | 204 |
 | GET | `/contacts` | all | `search`, `status`, `agent_id` (id or `unassigned`), `contacted` (`today`/`week`/`quiet`/`never`), `sort` (`last_interaction_at`/`created_at`/`status`/`name`), `direction`, `per_page` ≤ 100, `cursor`, `archived` (team lead) |
+| GET | `/companies` | all (own scope) | Company names already in use, for the contact form's company picker: `search` (name prefix, ≤ 100 chars), 8 at most, alphabetical. Company stays free text on the contact |
 | GET | `/contacts/stats` | all | Per-status counts for the same scope and agent filter; ignores `search` and `status` (cached 30 s) |
 | POST | `/contacts` | all | An agent's contact is always their own (sending `assigned_agent_id` is a 422); a team lead may assign or leave it unassigned |
 | GET | `/contacts/{id}` | owner / lead | 404 for anyone else |

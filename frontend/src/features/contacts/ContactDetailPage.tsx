@@ -23,6 +23,7 @@ import { useTitle } from '../../lib/useTitle'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
+import { ASSIGN_SELECT_ID } from '../../lib/domIds'
 import { AssignAgentControl } from './AssignAgentControl'
 import { selectAccessRevoked } from './contactAccessSlice'
 import { ContactForm } from './ContactForm'
@@ -207,12 +208,27 @@ export function ContactDetailPage() {
             </div>
             <div className="identity-sub">
               <span>{contact.company ?? 'No company'}</span>
-              <span>
+              <span data-tip={isTeamLead ? undefined : 'Only a team lead can reassign'}>
                 {contact.assigned_agent
                   ? contact.assigned_agent.id === me?.id
                     ? 'Assigned to you'
                     : `Assigned to ${contact.assigned_agent.name}`
                   : 'Unassigned'}
+                {isTeamLead && !archived && (
+                  // Reassigning is a team-lead action (the API refuses it to agents): jump to it.
+                  <button
+                    type="button"
+                    className="assign-jump"
+                    data-tip="Reassign"
+                    onClick={() => {
+                      const select = document.getElementById(ASSIGN_SELECT_ID)
+                      select?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+                      select?.focus({ preventScroll: true })
+                    }}
+                  >
+                    Change
+                  </button>
+                )}
               </span>
             </div>
             <div className="identity-actions">

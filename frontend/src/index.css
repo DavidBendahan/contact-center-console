@@ -1009,3 +1009,25 @@ mark.hit { background: #ffe9b0; color: inherit; border-radius: 3px; padding: 0 1
 .role-seg-team_lead.is-on { background: rgba(226, 193, 126, 0.18); color: #f0d79f; box-shadow: inset 0 0 0 1px rgba(226, 193, 126, 0.5); }
 .role-seg-btn:disabled { cursor: progress; }
 .user-switcher .userchip-button { margin-top: 0; }
+
+/* ---------- Company picker (CompanyCombobox) ---------- */
+.combo { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.combo > label { display: block; }
+.combo-field { position: relative; }
+.combo-field input { width: 100%; padding-left: 36px; }
+.combo-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+.combo-list { position: fixed; z-index: 30; margin: 0; padding: 6px; list-style: none; border-radius: var(--r-m); background: var(--card); border: 1px solid var(--border); box-shadow: var(--e2); max-height: 280px; overflow-y: auto; animation: pop 0.12s ease-out; }
+.combo-option { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 6px 10px; border-radius: var(--r-s); font-size: 14px; font-weight: 400; color: var(--ink); cursor: pointer; }
+.combo-option .icon { color: var(--faint); flex: none; }
+.combo-option b { font-weight: 600; }
+.combo-option.is-active { background: var(--brand-tint); }
+.combo-option.is-active .icon { color: var(--brand-ink); }
+.combo-check { margin-left: auto; color: var(--brand-ink) !important; }
+.combo-new { color: var(--brand-ink); border-top: 1px solid var(--rule); border-radius: 0 0 var(--r-s) var(--r-s); margin-top: 2px; }
+.combo-new:first-child { border-top: 0; margin-top: 0; border-radius: var(--r-s); }
+.combo-new .icon { color: var(--brand-ink); }
+.combo-note { padding: 8px 10px; font-size: 13px; color: var(--muted); }
+@media (max-width: 720px) { .combo-option { min-height: 44px; } .combo-field input { font-size: 16px; } }
+/* Team lead: "Assigned to …" jumps to the reassign control. */
+.assign-jump { border: 0; background: none; padding: 0 2px; margin-left: 6px; font: 600 13px Poppins, system-ui, sans-serif; color: var(--brand-ink); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.assign-jump:hover { color: var(--brand-hover); }

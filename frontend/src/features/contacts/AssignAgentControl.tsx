@@ -1,3 +1,4 @@
+import { ASSIGN_SELECT_ID } from '../../lib/domIds'
 import { useState } from 'react'
 import { toAppError } from '../../api/errors'
 import type { Contact } from '../../api/types'
@@ -37,6 +38,7 @@ export function AssignAgentControl({ contact }: { contact: Contact }) {
       <label>
         Assigned agent
         <select
+          id={ASSIGN_SELECT_ID}
           value={contact.assigned_agent_id ?? ''}
           disabled={isLoading || saving}
           onChange={(e) => {

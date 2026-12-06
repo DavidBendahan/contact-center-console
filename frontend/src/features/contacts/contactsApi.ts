@@ -45,6 +45,14 @@ export const contactsApi = baseApi.injectEndpoints({
       providesTags: ['ContactStats'],
     }),
 
+    /** Company names already in use (within the user's scope), for the company picker. */
+    companySuggestions: build.query<string[], string>({
+      query: (search) => `/api/companies${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+      transformResponse: (response: Envelope<string[]>) => response.data,
+      providesTags: ['Companies'],
+      keepUnusedDataFor: 60,
+    }),
+
     getContact: build.query<Contact, number>({
       query: (id) => `/api/contacts/${id}`,
       transformResponse: (response: Envelope<Contact>) => response.data,
@@ -54,7 +62,7 @@ export const contactsApi = baseApi.injectEndpoints({
     createContact: build.mutation<Contact, ContactInput>({
       query: (body) => ({ url: '/api/contacts', method: 'POST', body }),
       transformResponse: (response: Envelope<Contact>) => response.data,
-      invalidatesTags: ['ContactList', 'ContactStats'],
+      invalidatesTags: ['ContactList', 'ContactStats', 'Companies'],
     }),
 
     updateContact: build.mutation<Contact, { id: number } & ContactUpdateInput>({
@@ -77,7 +85,7 @@ export const contactsApi = baseApi.injectEndpoints({
       // Access lost (reassigned, archived): drop the cached record and history, so the page
       // stops showing what the server just refused to let this user change.
       invalidatesTags: (_result, error, { id }) =>
-        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats'],
+        lostAccess(error) ? [{ type: 'Contact', id }, { type: 'Interactions', id }, 'ContactList', 'ContactStats'] : ['ContactList', 'ContactStats', 'Companies'],
     }),
 
     archiveContact: build.mutation<void, number>({
@@ -119,6 +127,7 @@ export const {
   useArchiveContactMutation,
   useRestoreContactMutation,
   useAssignContactMutation,
+  useCompanySuggestionsQuery,
 } = contactsApi
 
 /**
