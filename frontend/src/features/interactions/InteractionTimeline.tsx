@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { toAppError } from '../../api/errors'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { TimelineSkeleton } from '../../components/TimelineSkeleton'
@@ -102,7 +102,13 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
         <li className="muted">No interactions yet. The first call you log appears here.</li>
       )}
       {items.map((i, n) => (
-        <li key={i.id} className={highlightFirst && n === 0 ? 'timeline-item arrive' : 'timeline-item'}>
+        <Fragment key={i.id}>
+        {(n === 0 || dayKey(items[n - 1].timestamp) !== dayKey(i.timestamp)) && (
+          <li className="timeline-day" aria-hidden={n === 0 && cursor !== null ? true : undefined}>
+            <span>{dayLabel(i.timestamp)}</span>
+          </li>
+        )}
+        <li className={highlightFirst && n === 0 ? 'timeline-item arrive' : 'timeline-item'}>
           <span className="timeline-rail" aria-hidden="true">
             <span className={`timeline-icon type-${i.type}`}>
               <Icon name={ICON[i.type] ?? 'chat'} />
@@ -112,14 +118,15 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
           <div className="timeline-body">
             <div className="timeline-meta">
               <strong>{TYPE_LABEL[i.type] ?? i.type}</strong>
-              {' · '}
-              <time dateTime={i.timestamp}>{formatDateTime(i.timestamp)}</time>
-              {' · '}
-              {i.created_by?.name ?? 'Unknown'}
+              <time dateTime={i.timestamp} className="chip chip-plain chip-time" data-tip={formatDateTime(i.timestamp)}>
+                {timeOnly.format(new Date(i.timestamp))}
+              </time>
+              <span className="timeline-by">by {i.created_by?.name ?? 'Unknown'}</span>
             </div>
             <p className="note">{i.note}</p>
           </div>
         </li>
+        </Fragment>
       ))}
       {isLast && next && (
         <li>
@@ -130,4 +137,21 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
       )}
     </>
   )
+}
+
+const timeOnly = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+
+function dayKey(iso: string): string {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`
+}
+
+/** "Today", "Yesterday", or the weekday and date, in the viewer's time zone. */
+function dayLabel(iso: string): string {
+  const now = new Date()
+  const yesterday = new Date(now.getTime() - 86_400_000)
+  if (dayKey(iso) === dayKey(now.toISOString())) return 'Today'
+  if (dayKey(iso) === dayKey(yesterday.toISOString())) return 'Yesterday'
+  return dayFormat.format(new Date(iso))
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { toAppError, type AppError } from '../api/errors'
 import { useAppDispatch, useAppSelector } from '../app/hooks'
@@ -8,6 +8,10 @@ import { agentChanged, selectContactFilters } from '../features/contacts/contact
 import { Avatar } from './Avatar'
 import { ErrorBanner } from './ErrorBanner'
 import { Icon } from './Icon'
+import { ShortcutsDialog } from './ShortcutsDialog'
+import { ThemeToggle } from './ThemeToggle'
+import { Toaster } from './Toaster'
+import { TooltipLayer } from './TooltipLayer'
 
 export function BrandMark({ size = 18 }: { size?: number }) {
   return (
@@ -27,6 +31,19 @@ export function Layout() {
   const [logoutError, setLogoutError] = useState<AppError | null>(null)
   // Phone only: the navigation folds into a menu under the app bar.
   const [menuOpen, setMenuOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+
+  // "?" opens the shortcuts sheet from anywhere (not while typing).
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement
+      if (e.key !== '?' || t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return
+      e.preventDefault()
+      setShortcutsOpen(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const isLead = user?.role === 'team_lead'
   // Every /contacts route (list, a customer, New contact) belongs to the list it came from, so a
   // sidebar item is always marked: the agent's list, or the lead's last list (All by default).
@@ -97,6 +114,22 @@ export function Layout() {
             )}
           </nav>
 
+          <div className="sidebar-tools">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="navlink shortcuts-link"
+              onClick={() => {
+                setMenuOpen(false)
+                setShortcutsOpen(true)
+              }}
+            >
+              <Icon name="keyboard" size={18} />
+              Keyboard shortcuts
+              <kbd className="nav-kbd">?</kbd>
+            </button>
+          </div>
+
           {import.meta.env.VITE_DEMO === '1' && (
             <button
               type="button"
@@ -125,7 +158,7 @@ export function Layout() {
                 onClick={onLogout}
                 disabled={isLoading}
                 aria-label={isLoading ? 'Signing out…' : 'Sign out'}
-                title="Sign out"
+                data-tip="Sign out"
               >
                 <Icon name="logout" size={18} />
               </button>
@@ -140,6 +173,9 @@ export function Layout() {
         )}
         <Outlet />
       </main>
+      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <Toaster />
+      <TooltipLayer />
     </div>
   )
 }

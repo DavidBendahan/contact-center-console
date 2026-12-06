@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CONTACT_STATUSES, type ContactStatus } from '../../api/types'
+import { CONTACT_STATUSES, type ContactSort, type ContactStatus } from '../../api/types'
 import { toAppError } from '../../api/errors'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { Avatar } from '../../components/Avatar'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon } from '../../components/Icon'
-import { StatusBadge } from '../../components/StatusBadge'
-import { formatDate, formatRelative, STATUS_LABEL } from '../../lib/format'
+import { DateChip, LastContactChip } from '../../components/Chips'
+import { StatusMenu } from '../../components/StatusMenu'
+import { STATUS_LABEL } from '../../lib/format'
 import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { ContactFilters } from './ContactFilters'
@@ -18,6 +19,7 @@ import {
   previousPage,
   searchChanged,
   selectContactFilters,
+  sortChanged,
   selectListParams,
   selectPageNumber,
   statusChanged,
@@ -33,6 +35,14 @@ function greeting(hour: number): string {
   return 'Good evening'
 }
 
+const STATUS_TIP: Record<'' | ContactStatus, string> = {
+  '': 'Every customer in this list',
+  new: 'New: not contacted yet',
+  active: 'Active: conversation in progress',
+  pending: 'Pending: waiting on the customer',
+  resolved: 'Resolved: nothing left to do',
+}
+
 function share(part: number | undefined, total: number | undefined): string {
   if (part === undefined || !total) return ''
   return `${Math.round((part / total) * 100)}%`
@@ -42,6 +52,27 @@ function share(part: number | undefined, total: number | undefined): string {
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+}
+
+/** A column header that sorts the list: click once for newest first, again to flip. */
+function SortHeader({ column, label }: { column: ContactSort; label: string }) {
+  const dispatch = useAppDispatch()
+  const { sort, direction } = useAppSelector(selectContactFilters)
+  const active = sort === column
+  const next = active && direction === 'desc' ? 'asc' : 'desc'
+  return (
+    <th aria-sort={active ? (direction === 'desc' ? 'descending' : 'ascending') : 'none'}>
+      <button
+        type="button"
+        className={active ? 'th-sort is-active' : 'th-sort'}
+        data-tip={`Sort by ${label.toLowerCase()}, ${next === 'desc' ? 'newest' : 'oldest'} first`}
+        onClick={() => dispatch(sortChanged({ sort: column, direction: next }))}
+      >
+        {label}
+        <Icon name="chevron" size={12} className={active ? (direction === 'asc' ? 'sort-arrow up' : 'sort-arrow') : 'sort-arrow idle'} />
+      </button>
+    </th>
+  )
 }
 
 export function ContactsListPage() {
@@ -72,9 +103,40 @@ export function ContactsListPage() {
   const nextCursor = data?.meta.next_cursor ?? null
 
   // Keyboard: "/" jumps to search, "n" starts a new contact.
+  // Keyboard row cursor: J / K or the arrow keys move it, Enter opens the customer.
+  const [cursor, setCursor] = useState(-1)
+  const ids = contacts.map((c) => c.id).join(',')
+  const [seenIds, setSeenIds] = useState(ids)
+  if (ids !== seenIds) {
+    setSeenIds(ids)
+    setCursor(-1)
+  }
+  useEffect(() => {
+    if (cursor < 0) return
+    document.querySelector(`[data-row="${cursor}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [cursor])
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return
+      if (document.querySelector('.status-menu, dialog[open]')) return
+      const count = document.querySelectorAll('[data-row]').length
+      if ((e.key === 'j' || e.key === 'ArrowDown') && count) {
+        e.preventDefault()
+        setCursor((c) => Math.min(c + 1, count - 1))
+        return
+      }
+      if ((e.key === 'k' || e.key === 'ArrowUp') && count) {
+        e.preventDefault()
+        setCursor((c) => Math.max(c - 1, 0))
+        return
+      }
+      if (e.key === 'Enter') {
+        const row = document.querySelector<HTMLElement>('[data-row].is-cursor')
+        const id = row?.dataset.id
+        if (id) navigate(`/contacts/${id}`)
+        return
+      }
       if (e.key === '/') {
         e.preventDefault()
         document.getElementById('contact-search')?.focus()
@@ -166,6 +228,7 @@ export function ContactsListPage() {
               type="button"
               className={active ? 'status-seg is-active' : 'status-seg'}
               aria-pressed={active}
+              data-tip={`${STATUS_TIP[t.key]}. Click to show only these.`}
               onClick={() => dispatch(statusChanged(t.key))}
             >
               <span className="seg-label">
@@ -212,19 +275,19 @@ export function ContactsListPage() {
                   empty
                 ) : (
                   <ul className="rows" aria-label="Contacts">
-                    {contacts.map((c) => (
-                      <li key={c.id}>
+                    {contacts.map((c, n) => (
+                      <li key={c.id} data-row={n} data-id={c.id} className={n === cursor ? 'row-item is-cursor' : 'row-item'}>
                         <Link to={`/contacts/${c.id}`} className="row-link">
                           <Avatar name={c.name} kind="customer" />
                           <span className="row-main">
                             <b>{c.name}</b>
                             <span>{c.company ?? 'No company'}</span>
                           </span>
-                          <span className="row-side">
-                            <StatusBadge status={c.status} />
-                            <span className="row-when">{formatRelative(c.last_interaction_at)}</span>
-                          </span>
                         </Link>
+                        <span className="row-side">
+                          <StatusMenu contact={c} disabled={filters.archived} />
+                          <LastContactChip iso={c.last_interaction_at} now={now} />
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -240,15 +303,21 @@ export function ContactsListPage() {
                     <tr>
                       <th>Customer</th>
                       <th>Contact</th>
-                      <th>Status</th>
+                      <th data-tip="Click a status to change it">Status</th>
                       {showAgent && <th>Agent</th>}
-                      <th>Last interaction</th>
-                      <th>Created</th>
+                      <SortHeader column="last_interaction_at" label="Last interaction" />
+                      <SortHeader column="created_at" label="Created" />
                     </tr>
                   </thead>
                   <tbody>
-                    {contacts.map((c) => (
-                      <tr key={c.id} className="clickable" onClick={() => !stale && navigate(`/contacts/${c.id}`)}>
+                    {contacts.map((c, n) => (
+                      <tr
+                        key={c.id}
+                        data-row={n}
+                        data-id={c.id}
+                        className={n === cursor ? 'clickable is-cursor' : 'clickable'}
+                        onClick={() => !stale && navigate(`/contacts/${c.id}`)}
+                      >
                         <td>
                           <div className="person">
                             <Avatar name={c.name} kind="customer" />
@@ -262,12 +331,26 @@ export function ContactsListPage() {
                         </td>
                         <td className="cell-muted">
                           <span className="reach">
-                            <span>{c.email ?? 'No email'}</span>
-                            <span className="tabular">{c.phone ?? 'No phone'}</span>
+                            {c.email ? (
+                              <a href={`mailto:${c.email}`} className="reach-link" data-tip={`Write to ${c.name}`} onClick={(e) => e.stopPropagation()}>
+                                <Icon name="mail" size={13} />
+                                <span>{c.email}</span>
+                              </a>
+                            ) : (
+                              <span className="reach-none">No email</span>
+                            )}
+                            {c.phone ? (
+                              <a href={`tel:${c.phone}`} className="reach-link tabular" data-tip={`Call ${c.name}`} onClick={(e) => e.stopPropagation()}>
+                                <Icon name="phone" size={13} />
+                                <span>{c.phone}</span>
+                              </a>
+                            ) : (
+                              <span className="reach-none">No phone</span>
+                            )}
                           </span>
                         </td>
                         <td>
-                          <StatusBadge status={c.status} />
+                          <StatusMenu contact={c} disabled={filters.archived} />
                         </td>
                         {showAgent && (
                           <td>
@@ -277,17 +360,18 @@ export function ContactsListPage() {
                                 <span>{c.assigned_agent.name}</span>
                               </span>
                             ) : (
-                              <span className="tag-unassigned">Unassigned</span>
+                              <span className="tag-unassigned" data-tip="No agent owns this customer yet. Open it to assign one.">
+                                Unassigned
+                              </span>
                             )}
                           </td>
                         )}
-                        <td title={c.last_interaction_at ?? undefined}>
-                          <span className="when">
-                            <Icon name="clock" size={14} />
-                            {formatRelative(c.last_interaction_at)}
-                          </span>
+                        <td>
+                          <LastContactChip iso={c.last_interaction_at} now={now} />
                         </td>
-                        <td className="cell-muted">{formatDate(c.created_at)}</td>
+                        <td>
+                          <DateChip iso={c.created_at} label="Customer since" />
+                        </td>
                       </tr>
                     ))}
                     {contacts.length === 0 && (

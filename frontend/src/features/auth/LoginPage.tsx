@@ -5,6 +5,8 @@ import { useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon, type IconName } from '../../components/Icon'
 import { BrandMark } from '../../components/Layout'
+import { ThemeToggle } from '../../components/ThemeToggle'
+import { TooltipLayer } from '../../components/TooltipLayer'
 import { useLoginMutation } from './authApi'
 import { selectAuthStatus } from './authSlice'
 
@@ -77,6 +79,9 @@ export function LoginPage() {
         </ul>
       </section>
       <div className="login-side">
+        <div className="login-theme">
+          <ThemeToggle compact />
+        </div>
         <form className="login-card" onSubmit={onSubmit} noValidate>
           <div className="stack-sm" style={{ gap: 4 }}>
             <h1>Welcome back</h1>
@@ -133,6 +138,7 @@ export function LoginPage() {
           )}
         </form>
       </div>
+      <TooltipLayer />
     </main>
   )
 }

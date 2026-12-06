@@ -149,6 +149,13 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
         value={draft.note}
         disabled={disabled || locked}
         onChange={(e) => edit({ note: e.target.value })}
+        onKeyDown={(e) => {
+          // Ctrl + Enter (Cmd + Enter on a Mac) saves without reaching for the mouse.
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !inFlight && !draft.uncertain && draft.note.trim() !== '') {
+            e.preventDefault()
+            void submit()
+          }
+        }}
       />
       {noteError && <span className="field-error">{noteError}</span>}
       <div className="row-between">
@@ -156,6 +163,11 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           {saved && <Icon name="check" size={15} />}
           {saved === 'created' && 'Saved.'}
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
+          {!saved && !disabled && (
+            <span className="key-hint" data-tip="Save without the mouse">
+              <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
+            </span>
+          )}
         </span>
         {!draft.uncertain && (
           <button type="submit" className="btn" disabled={disabled || inFlight || draft.note.trim() === ''}>

@@ -7,9 +7,12 @@ import { ErrorBanner } from '../../components/ErrorBanner'
 import { UnavailableState } from '../../components/UnavailableState'
 import { TimelineSkeleton } from '../../components/TimelineSkeleton'
 import { StatusBadge } from '../../components/StatusBadge'
+import { StatusMenu } from '../../components/StatusMenu'
+import { DateChip, LastContactChip } from '../../components/Chips'
+import { toast } from '../../lib/toast'
 import { Avatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
-import { formatDate, formatDateTime } from '../../lib/format'
+import { formatDateTime } from '../../lib/format'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
@@ -34,6 +37,7 @@ export function ContactDetailPage() {
   const [restore, restoreState] = useRestoreContactMutation()
   const [editing, setEditing] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [now] = useState(() => new Date())
   // Phone only: secondary facts fold away behind a Details button.
   const [showDetails, setShowDetails] = useState(false)
   // Bumped after each new interaction: remounts the timeline on its first page, because
@@ -81,7 +85,7 @@ export function ContactDetailPage() {
               <Avatar name={contact.name} size="xl" kind="customer" />
               <div className="identity-title">
                 <h1>{contact.name}</h1>
-                <StatusBadge status={contact.status} />
+                {archived ? <StatusBadge status={contact.status} /> : <StatusMenu contact={contact} />}
               </div>
             </div>
             <div className="identity-sub">
@@ -96,19 +100,19 @@ export function ContactDetailPage() {
             </div>
             <div className="identity-actions">
               {contact.phone && (
-                <a className="btn btn-secondary" href={`tel:${contact.phone}`}>
+                <a className="btn btn-secondary" href={`tel:${contact.phone}`} data-tip={`Call ${contact.phone}`}>
                   <Icon name="phone" />
                   Call
                 </a>
               )}
               {contact.email && (
-                <a className="btn btn-secondary" href={`mailto:${contact.email}`}>
+                <a className="btn btn-secondary" href={`mailto:${contact.email}`} data-tip={`Write to ${contact.email}`}>
                   <Icon name="mail" />
                   Email
                 </a>
               )}
               {!archived && (
-                <button type="button" className="btn btn-secondary" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
+                <button type="button" className="btn btn-secondary" aria-pressed={editing} data-tip={editing ? 'Close the form without saving' : 'Change name, email, phone, company or status'} onClick={() => setEditing((e) => !e)}>
                   <Icon name="edit" />
                   Edit
                 </button>
@@ -117,19 +121,45 @@ export function ContactDetailPage() {
             <dl className={showDetails ? 'facts show-more' : 'facts'}>
               <div className="fact">
                 <dt>Email</dt>
-                <dd title={contact.email ?? undefined}>{contact.email ?? '—'}</dd>
+                <dd>
+                  {contact.email ? (
+                    <span className="fact-value">
+                      <a href={`mailto:${contact.email}`} className="fact-link" data-tip={`Write to ${contact.name}`}>
+                        {contact.email}
+                      </a>
+                      <CopyButton value={contact.email} what="Email" />
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
               </div>
               <div className="fact">
                 <dt>Phone</dt>
-                <dd className="tabular">{contact.phone ?? '—'}</dd>
+                <dd className="tabular">
+                  {contact.phone ? (
+                    <span className="fact-value">
+                      <a href={`tel:${contact.phone}`} className="fact-link" data-tip={`Call ${contact.name}`}>
+                        {contact.phone}
+                      </a>
+                      <CopyButton value={contact.phone} what="Phone number" />
+                    </span>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
               </div>
               <div className="fact more">
                 <dt>Last interaction</dt>
-                <dd>{formatDateTime(contact.last_interaction_at)}</dd>
+                <dd>
+                  <LastContactChip iso={contact.last_interaction_at} now={now} />
+                </dd>
               </div>
               <div className="fact more">
                 <dt>Customer since</dt>
-                <dd>{formatDate(contact.created_at)}</dd>
+                <dd>
+                  <DateChip iso={contact.created_at} label="Customer since" />
+                </dd>
               </div>
             </dl>
             <button type="button" className="btn btn-secondary btn-sm details-toggle" aria-expanded={showDetails} onClick={() => setShowDetails((v) => !v)}>
@@ -188,6 +218,14 @@ export function ContactDetailPage() {
             await archive(contact.id).unwrap()
             setConfirmArchive(false)
             navigate('/contacts')
+            // Archiving is reversible: offer the way back right where the eye is.
+            const id = contact.id
+            toast({
+              title: `${contact.name} archived`,
+              body: 'Hidden from the lists and read-only.',
+              action: { label: 'Undo', onClick: () => void restore(id).unwrap().then(() => toast({ title: `${contact.name} restored` })) },
+              duration: 8000,
+            })
           } catch {
             setConfirmArchive(false)
           }
@@ -224,5 +262,27 @@ function DetailSkeleton() {
         </div>
       </div>
     </div>
+  )
+}
+
+/** Copies a value and confirms it with a toast. */
+function CopyButton({ value, what }: { value: string; what: string }) {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={`Copy ${what.toLowerCase()}`}
+      data-tip={`Copy ${what.toLowerCase()}`}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value)
+          toast({ title: `${what} copied`, body: value, duration: 2500 })
+        } catch {
+          toast({ tone: 'error', title: 'Could not copy', body: 'Your browser blocked the clipboard.' })
+        }
+      }}
+    >
+      <Icon name="copy" size={14} />
+    </button>
   )
 }
