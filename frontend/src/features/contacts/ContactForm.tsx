@@ -5,6 +5,7 @@ import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon } from '../../components/Icon'
 import { StatusBadge } from '../../components/StatusBadge'
 import { STATUS_LABEL } from '../../lib/format'
+import { dropDraft, getDraft, putDraft } from '../../lib/formDrafts'
 
 export type FormValues = Pick<ContactInput, 'name' | 'email' | 'phone' | 'company' | 'status'>
 type Field = keyof FormValues
@@ -55,6 +56,8 @@ interface Props {
   bare?: boolean
   /** Told whenever the form gains or loses unsaved changes (the dialog guards closing). */
   onDirtyChange?: (dirty: boolean) => void
+  /** Where unsaved changes are kept if the form is left without saving (lib/formDrafts). */
+  draftKey?: string
 }
 
 /**
@@ -69,11 +72,14 @@ interface Props {
  *    which of those their own save would overwrite, and decides. Nothing is overwritten
  *    without a person choosing it.
  */
-export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false, onDirtyChange }: Props) {
+export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false, onDirtyChange, draftKey }: Props) {
   const isEdit = contact !== undefined
   const [baseline, setBaseline] = useState<FormValues>(() => valuesOf(contact))
-  const [values, setValues] = useState<FormValues>(() => valuesOf(contact))
-  const [version, setVersion] = useState<number | undefined>(contact?.version)
+  // Changes typed earlier and left unsaved come back (made against their own version, so a
+  // save still detects anyone else's change in between).
+  const [restored] = useState(() => (draftKey ? getDraft(draftKey) : undefined))
+  const [values, setValues] = useState<FormValues>(() => ({ ...valuesOf(contact), ...(restored?.changes as Partial<FormValues> | undefined) }))
+  const [version, setVersion] = useState<number | undefined>(() => restored?.version ?? contact?.version)
   const [error, setError] = useState<AppError | null>(null)
   const [conflict, setConflict] = useState<Contact | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,6 +91,13 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
   useEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
+  useEffect(() => {
+    if (!draftKey) return
+    if (!dirty) return dropDraft(draftKey)
+    const typed: Record<string, string | null> = {}
+    for (const k of Object.keys(values) as Field[]) if ((values[k] ?? '') !== (baseline[k] ?? '')) typed[k] = values[k]
+    putDraft(draftKey, { changes: typed, version })
+  }, [draftKey, dirty, values, baseline, version])
 
   async function save(event?: FormEvent) {
     event?.preventDefault()
@@ -93,6 +106,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
     setError(null)
     try {
       await onSubmit(changes, version)
+      if (draftKey) dropDraft(draftKey)
       setConflict(null)
     } catch (e) {
       const appError = toAppError(e)
@@ -149,6 +163,12 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
   return (
     <form className={bare ? 'stack' : 'card stack'} onSubmit={save} noValidate aria-busy={saving} aria-label={contact ? 'Edit contact' : 'Contact details'}>
       {!bare && <h2>{contact ? 'Edit contact' : 'Contact details'}</h2>}
+      {restored && (
+        <p className="restored-note">
+          <Icon name="check" size={14} />
+          Your unsaved changes are back.
+        </p>
+      )}
 
       {conflict && theirs && (
         <div className="conflict" role="alert">
@@ -209,10 +229,10 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
             Keep mine applies only your changes on top of theirs; then save again. Use theirs drops your changes.
           </p>
           <div className="row">
-            <button type="button" className="btn" onClick={keepMine} data-tip="Their version plus only the fields you changed. Nothing is saved until you press Save.">
+            <button type="button" className="btn" onClick={keepMine} data-tip="Their version + your changes">
               Keep mine
             </button>
-            <button type="button" className="btn btn-secondary" onClick={takeTheirs} data-tip="Throw away your edits and show their version">
+            <button type="button" className="btn btn-secondary" onClick={takeTheirs} data-tip="Drop your changes">
               Use theirs
             </button>
           </div>
@@ -261,7 +281,15 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
       </fieldset>
 
       <div className="row-end">
-        <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={saving}>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            if (draftKey) dropDraft(draftKey)
+            onCancel()
+          }}
+          disabled={saving}
+        >
           Cancel
         </button>
         <button type="submit" className="btn" disabled={saving || !!conflict || values.name.trim() === '' || nothingToSave}>

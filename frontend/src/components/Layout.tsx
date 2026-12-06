@@ -7,6 +7,7 @@ import { selectCurrentUser } from '../features/auth/authSlice'
 import { agentChanged, selectContactFilters } from '../features/contacts/contactFiltersSlice'
 import { useContactStatsQuery } from '../features/contacts/contactsApi'
 import { forgetList } from '../lib/listMemory'
+import { dropAllDrafts } from '../lib/formDrafts'
 import { MOD_KEY } from '../lib/platform'
 import { Avatar } from './Avatar'
 import { CommandPalette } from './CommandPalette'
@@ -46,6 +47,8 @@ export function Layout() {
     function onKey(e: KeyboardEvent) {
       if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.altKey) {
         e.preventDefault()
+        // Not over an open form: finish or close it first (its changes would be left behind).
+        if (document.querySelector('dialog.form-dialog[open]')) return
         setShortcutsOpen(false)
         setPaletteOpen((o) => !o)
         return
@@ -71,6 +74,7 @@ export function Layout() {
     try {
       await logout().unwrap()
       forgetList(user?.id)
+      dropAllDrafts()
       // The session listener clears every cached response on a successful logout.
       navigate('/login', { replace: true })
     } catch (e) {
@@ -143,10 +147,11 @@ export function Layout() {
               setMenuOpen(false)
               setPaletteOpen(true)
             }}
-            data-tip="Find any customer or action"
+            data-tip="Search customers and actions"
+            data-tip-key={`${MOD_KEY} K`}
           >
             <Icon name="search" size={16} />
-            <span>Jump to…</span>
+            <span>Search</span>
             <kbd className="nav-kbd">{MOD_KEY} K</kbd>
           </button>
 
@@ -156,7 +161,8 @@ export function Layout() {
               type="button"
               className="icon-tool shortcuts-link"
               aria-label="Keyboard shortcuts"
-              data-tip="Keyboard shortcuts (?)"
+              data-tip="Keyboard shortcuts"
+              data-tip-key="?"
               onClick={() => {
                 setMenuOpen(false)
                 setShortcutsOpen(true)
@@ -170,6 +176,7 @@ export function Layout() {
             <button
               type="button"
               className="navlink demo-guide"
+              data-tip="A 60-second guided tour"
               onClick={() => {
                 setMenuOpen(false)
                 // Same name as DEMO_GUIDE_EVENT in demo/DemoPanel.tsx; kept literal so the demo code stays out of real builds.
@@ -177,7 +184,7 @@ export function Layout() {
               }}
             >
               <span className="demo-dot" aria-hidden="true" />
-              Take the demo tour
+              Live demo
             </button>
           )}
 

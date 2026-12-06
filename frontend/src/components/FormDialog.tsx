@@ -7,7 +7,7 @@ import { Icon } from './Icon'
  * With unsaved changes (`dirty`), those three ask first instead of throwing the work away;
  * the form's own Cancel button is an explicit choice and closes at once.
  */
-export function FormDialog({ open, onClose, title, dirty = false, children }: { open: boolean; onClose: () => void; title: string; dirty?: boolean; children: ReactNode }) {
+export function FormDialog({ open, onClose, onDiscard, title, dirty = false, children }: { open: boolean; onClose: () => void; onDiscard?: () => void; title: string; dirty?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [asking, setAsking] = useState(false)
@@ -28,7 +28,9 @@ export function FormDialog({ open, onClose, title, dirty = false, children }: { 
   }, [open])
 
   function requestClose() {
-    if (dirty) setAsking(true)
+    // A second Esc while asking means "never mind": back to editing, nothing lost.
+    if (asking) setAsking(false)
+    else if (dirty) setAsking(true)
     else close()
   }
   function close() {
@@ -63,7 +65,14 @@ export function FormDialog({ open, onClose, title, dirty = false, children }: { 
             <button type="button" className="btn btn-secondary btn-sm" autoFocus onClick={() => setAsking(false)}>
               Keep editing
             </button>
-            <button type="button" className="btn btn-danger-solid btn-sm" onClick={close}>
+            <button
+              type="button"
+              className="btn btn-danger-solid btn-sm"
+              onClick={() => {
+                onDiscard?.()
+                close()
+              }}
+            >
               Discard changes
             </button>
           </div>

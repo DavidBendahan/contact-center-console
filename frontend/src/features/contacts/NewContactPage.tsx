@@ -8,6 +8,7 @@ import { Spinner } from '../../components/Spinner'
 import { FormDialog } from '../../components/FormDialog'
 import { toast } from '../../lib/toast'
 import { NEW_CONTACT_EVENT, openNewContact } from '../../lib/newContact'
+import { dropDraft } from '../../lib/formDrafts'
 import { selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
 import { ContactForm, type FormValues } from './ContactForm'
@@ -62,6 +63,7 @@ export function NewContactForm({ onCreated, onCancel, onDirtyChange }: { onCreat
       {ownerReady ? (
         <ContactForm
           bare
+          draftKey="new"
           onDirtyChange={onDirtyChange}
           submitLabel="Create contact"
           onCancel={onCancel}
@@ -104,7 +106,7 @@ export function NewContactDialog() {
     setDirty(false)
   }
   return (
-    <FormDialog open={open} onClose={close} title="New contact" dirty={dirty}>
+    <FormDialog open={open} onClose={close} onDiscard={() => dropDraft('new')} title="New contact" dirty={dirty}>
       <NewContactForm
         key={round}
         onDirtyChange={setDirty}

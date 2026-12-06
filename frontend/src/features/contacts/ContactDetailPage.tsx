@@ -18,6 +18,7 @@ import { Icon } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
 import { forgetRecent, neighbours, rememberOpened, rememberRecent } from '../../lib/listMemory'
 import { useNow } from '../../lib/useNow'
+import { dropDraft } from '../../lib/formDrafts'
 import { useTitle } from '../../lib/useTitle'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
@@ -71,7 +72,8 @@ function CustomerNav({ id }: { id: number }) {
               to={`/contacts/${around.prev.id}`}
               className="icon-btn"
               aria-label={`Previous customer: ${around.prev.name}`}
-              data-tip={`Previous: ${around.prev.name} (K)`}
+              data-tip={`Previous: ${around.prev.name}`}
+              data-tip-key="K"
               onClick={() => rememberOpened(around.prev!.id)}
             >
               <Icon name="chevron" size={16} className="rot-90" />
@@ -86,7 +88,8 @@ function CustomerNav({ id }: { id: number }) {
               to={`/contacts/${around.next.id}`}
               className="icon-btn"
               aria-label={`Next customer: ${around.next.name}`}
-              data-tip={`Next: ${around.next.name} (J)`}
+              data-tip={`Next: ${around.next.name}`}
+              data-tip-key="J"
               onClick={() => rememberOpened(around.next!.id)}
             >
               <Icon name="chevron" size={16} className="rot-270" />
@@ -198,7 +201,7 @@ export function ContactDetailPage() {
                 ) : (
                   // While the edit form is open it owns the status too; two editors of one field
                   // would make the form report its own change as someone else's.
-                  <StatusMenu contact={contact} disabled={editing} disabledReason="Finish or close the edit form first" />
+                  <StatusMenu contact={contact} disabled={editing} disabledReason="Close the edit form first" />
                 )}
               </div>
             </div>
@@ -214,19 +217,19 @@ export function ContactDetailPage() {
             </div>
             <div className="identity-actions">
               {contact.phone && (
-                <a className="btn btn-secondary" href={`tel:${contact.phone}`} data-tip={`Call ${contact.phone}; the call is ready to log below`} onClick={() => prepareLog('phone')}>
+                <a className="btn btn-secondary" href={`tel:${contact.phone}`} data-tip={`Call ${contact.phone}`} onClick={() => prepareLog('phone')}>
                   <Icon name="phone" />
                   Call
                 </a>
               )}
               {contact.email && (
-                <a className="btn btn-secondary" href={`mailto:${contact.email}`} data-tip={`Write to ${contact.email}; the email is ready to log below`} onClick={() => prepareLog('email')}>
+                <a className="btn btn-secondary" href={`mailto:${contact.email}`} data-tip={`Email ${contact.email}`} onClick={() => prepareLog('email')}>
                   <Icon name="mail" />
                   Email
                 </a>
               )}
               {!archived && (
-                <button type="button" className="btn btn-secondary" aria-pressed={editing} data-tip={editing ? 'Close the form without saving' : 'Change name, email, phone, company or status'} onClick={() => setEditing((e) => !e)}>
+                <button type="button" className="btn btn-secondary" aria-pressed={editing} data-tip="Edit details" onClick={() => setEditing((e) => !e)}>
                   <Icon name="edit" />
                   Edit
                 </button>
@@ -238,7 +241,7 @@ export function ContactDetailPage() {
                 <dd>
                   {contact.email ? (
                     <span className="fact-value">
-                      <a href={`mailto:${contact.email}`} className="fact-link" data-tip={`Write to ${contact.name}`}>
+                      <a href={`mailto:${contact.email}`} className="fact-link" data-tip="Send an email">
                         {contact.email}
                       </a>
                       <CopyButton value={contact.email} what="Email" />
@@ -253,7 +256,7 @@ export function ContactDetailPage() {
                 <dd className="tabular">
                   {contact.phone ? (
                     <span className="fact-value">
-                      <a href={`tel:${contact.phone}`} className="fact-link" data-tip={`Call ${contact.name}`}>
+                      <a href={`tel:${contact.phone}`} className="fact-link" data-tip="Call">
                         {contact.phone}
                       </a>
                       <CopyButton value={contact.phone} what="Phone number" />
@@ -288,12 +291,12 @@ export function ContactDetailPage() {
               {!archived && <AssignAgentControl contact={contact} />}
               {archived ? (
                 <button type="button" className="btn" disabled={restoreState.isLoading} onClick={() => restore(contact.id)}>
-                  {restoreState.isLoading ? 'Restoring…' : 'Restore contact'}
+                  {restoreState.isLoading ? 'Restoring…' : 'Restore'}
                 </button>
               ) : (
                 <button type="button" className="btn btn-secondary btn-danger-hover" onClick={() => setConfirmArchive(true)}>
                   <Icon name="archive" />
-                  Archive contact
+                  Archive
                 </button>
               )}
             </section>
@@ -301,10 +304,11 @@ export function ContactDetailPage() {
         </aside>
 
         <div className="activity">
-          <FormDialog open={editing} onClose={closeEdit} title={`Edit ${contact.name}`} dirty={editDirty}>
+          <FormDialog open={editing} onClose={closeEdit} onDiscard={() => dropDraft(`edit:${contact.id}`)} title={`Edit ${contact.name}`} dirty={editDirty}>
             <ContactForm
               contact={contact}
               bare
+              draftKey={`edit:${contact.id}`}
               onDirtyChange={setEditDirty}
               submitLabel="Save changes"
               onCancel={closeEdit}

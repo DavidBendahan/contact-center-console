@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
@@ -213,5 +213,40 @@ describe('ContactDetailPage editing', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }))
     await user.click(screen.getByRole('button', { name: 'Discard changes' }))
     expect(screen.queryByLabelText('Company')).not.toBeInTheDocument()
+  })
+
+  it('unsaved edits survive leaving the page (Back, palette) and come back with the form', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    const first = renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.clear(screen.getByLabelText('Company'))
+    await user.type(screen.getByLabelText('Company'), 'Kept Ltd')
+    first.unmount() // the page goes away without Cancel or Discard (Back, a link, the palette)
+
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Company')).toHaveValue('Kept Ltd')
+    expect(screen.getByText('Your unsaved changes are back.')).toBeInTheDocument()
+  })
+
+  it('Esc while asking about unsaved changes goes back to editing', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.type(screen.getByLabelText('Company'), ' X')
+    const dialog = screen.getByLabelText('Company').closest('dialog')!
+    fireEvent(dialog, new Event('cancel', { cancelable: true })) // Esc
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument()
+    fireEvent(dialog, new Event('cancel', { cancelable: true })) // Esc again
+    expect(screen.queryByText('You have unsaved changes.')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Company')).toHaveValue(`${base.company} X`)
   })
 })

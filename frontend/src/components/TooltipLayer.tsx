@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 
 interface Tip {
   text: string
+  /** Keyboard shortcut, shown as a key chip (data-tip-key). */
+  keys?: string
   top: number
   left: number
   below: boolean
@@ -24,7 +26,7 @@ export function TooltipLayer() {
       timer = window.setTimeout(() => {
         const r = el.getBoundingClientRect()
         const below = r.top < 56
-        setTip({ text: el.dataset.tip ?? '', left: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), top: below ? r.bottom + 8 : r.top - 8, below })
+        setTip({ text: el.dataset.tip ?? '', keys: el.dataset.tipKey, left: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), top: below ? r.bottom + 8 : r.top - 8, below })
       }, delay)
     }
     const over = (e: MouseEvent) => show(e.target, 350)
@@ -53,7 +55,14 @@ export function TooltipLayer() {
   if (!tip || !tip.text) return null
   return (
     <div className={tip.below ? 'tooltip below' : 'tooltip'} role="tooltip" style={{ top: tip.top, left: tip.left }}>
-      {tip.text}
+      <span>{tip.text}</span>
+      {tip.keys && (
+        <span className="tooltip-keys">
+          {tip.keys.split(' ').map((k) => (
+            <kbd key={k}>{k}</kbd>
+          ))}
+        </span>
+      )}
     </div>
   )
 }

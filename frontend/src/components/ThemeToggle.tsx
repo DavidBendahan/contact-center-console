@@ -1,4 +1,4 @@
-import { setTheme, useIsDark, useTheme } from '../lib/theme'
+import { setTheme, useIsDark } from '../lib/theme'
 import { Icon } from './Icon'
 
 /**
@@ -8,8 +8,6 @@ import { Icon } from './Icon'
  */
 export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const dark = useIsDark()
-  const choice = useTheme()
-  const label = dark ? 'Dark theme' : 'Light theme'
   return (
     <button
       type="button"
@@ -17,7 +15,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       aria-checked={dark}
       aria-label="Dark theme"
       className={compact ? 'theme-switch compact' : 'theme-switch'}
-      data-tip={choice === 'system' ? `${label}, following your system. Click to switch.` : `${label}. Click to switch.`}
+      data-tip={dark ? 'Switch to light' : 'Switch to dark'}
       onClick={() => setTheme(dark ? 'light' : 'dark')}
     >
       <span className="theme-switch-track" aria-hidden="true">

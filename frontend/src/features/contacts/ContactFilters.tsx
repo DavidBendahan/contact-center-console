@@ -28,12 +28,12 @@ const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string; s
   { value: 'created_at:asc', label: 'Customer since, oldest first', short: 'Oldest' },
 ]
 
-const CONTACTED_OPTIONS: { value: ContactedFilter | ''; label: string }[] = [
-  { value: '', label: 'Any time' },
-  { value: 'today', label: 'Today' },
-  { value: 'week', label: 'This week' },
-  { value: 'quiet', label: 'Quiet 2+ weeks' },
-  { value: 'never', label: 'Never contacted' },
+const CONTACTED_OPTIONS: { value: ContactedFilter | ''; label: string; short: string }[] = [
+  { value: '', label: 'Any time', short: 'Any time' },
+  { value: 'today', label: 'Today', short: 'Today' },
+  { value: 'week', label: 'This week', short: 'This week' },
+  { value: 'quiet', label: 'Quiet 2+ weeks', short: 'Quiet' },
+  { value: 'never', label: 'Never contacted', short: 'Never' },
 ]
 
 /** Status is chosen with the tiles above the table (ContactsListPage). */
@@ -102,7 +102,7 @@ export function ContactFilters() {
       )}
 
       {!isPhone && (
-      <label className={filters.status ? 'tool is-set' : 'tool'} data-tip="Show only customers in one status">
+      <label className={filters.status ? 'tool is-set' : 'tool'} data-tip="Filter by status">
         <span className="tool-label">Status</span>
         <select aria-label="Filter by status" value={filters.status} onChange={(e) => dispatch(statusChanged(e.target.value as ContactStatus | ''))}>
           <option value="">All</option>
@@ -115,19 +115,19 @@ export function ContactFilters() {
       </label>
       )}
 
-      <label className={filters.contacted ? 'tool is-set' : 'tool'} data-tip="Filter by when the customer was last contacted">
+      <label className={filters.contacted ? 'tool is-set' : 'tool'} data-tip="Filter by last contact">
         <Icon name="clock" size={15} />
         <span className="tool-label">Last contact</span>
         <select aria-label="Filter by last contact" value={filters.contacted} onChange={(e) => dispatch(contactedChanged(e.target.value as ContactedFilter | ''))}>
           {CONTACTED_OPTIONS.map((o) => (
             <option key={o.value || 'any'} value={o.value}>
-              {o.label}
+              {isPhone ? o.short : o.label}
             </option>
           ))}
         </select>
       </label>
 
-      <label className="tool tool-sort" data-tip="Change the order of the list">
+      <label className="tool tool-sort" data-tip="Sort the list">
         <Icon name="sort" size={15} />
         <span className="tool-label">Sort</span>
         <select

@@ -8,7 +8,6 @@ import { PHONE_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
 
 export const DEMO_GUIDE_EVENT = 'demo-guide:open'
-const DONE_KEY = 'ccc-tour-done'
 const DEMO_CUSTOMER = 583 // Orlo Rice: an agent's customer with a full history
 
 interface Step {
@@ -23,6 +22,8 @@ interface Step {
   enter?: () => void | Promise<void>
   /** Runs when the step is left. */
   leave?: () => void
+  /** When true (polled), the visitor finished the step themselves: go to the next one. */
+  doneWhen?: () => boolean
   /** A button inside the card that performs the step's action. */
   action?: { label: string; run: () => void | Promise<void> }
 }
@@ -96,22 +97,20 @@ async function playConflict() {
 const STEPS: Step[] = [
   {
     route: '/contacts',
-    title: 'Welcome to the live demo',
-    body: (c) =>
-      `${c.lead ? 'You are Tamar, the team lead: you see the whole team.' : 'You are Noa, an agent: you see your own customers.'} These are the real screens; the data lives in your browser, so nothing you do leaves this device. The tour clicks for you: press ${c.phone ? 'Next' : 'Next or the → key'}.`,
+    title: 'Live demo',
+    body: (c) => `${c.lead ? 'You are Tamar, the team lead.' : 'You are Noa, an agent.'} 10 quick stops, the tour clicks for you.`,
   },
   {
     route: '/contacts',
     target: '.status-strip',
-    title: 'Your queue at a glance',
-    body: (c) => `${c.lead ? 'Every customer on the team' : 'Every customer you own'}, counted by status. ${c.phone ? 'Tap' : 'Click'} a tile to see only those customers.`,
+    title: 'Your queue',
+    body: (c) => `${c.lead ? 'The whole team' : 'Your customers'}, counted live. ${c.phone ? 'Tap' : 'Click'} one to filter.`,
   },
   {
     route: '/contacts',
     target: '.filters',
-    title: 'Find anyone, sort any way',
-    body: (c) =>
-      `Search by name, email, phone or company. Filter by ${c.lead ? 'agent, ' : ''}status or last contact, and sort by last contact, status, name or date${c.phone ? '' : ' (column headers sort too)'}. Here: customers quiet for two weeks, the ones worth a follow-up.`,
+    title: 'Search, filter, sort',
+    body: 'Here: customers quiet for 2+ weeks.',
     enter: async () => {
       const contacted = (await waitFor('select[aria-label="Filter by last contact"]')) as HTMLSelectElement | null
       if (contacted) choose(contacted, 'quiet')
@@ -124,8 +123,8 @@ const STEPS: Step[] = [
   {
     route: '/contacts',
     target: '.status-menu',
-    title: 'Change a status in one click',
-    body: (c) => `Each status says what it means. The change saves at once, and the confirmation has Undo. Every date is a label too: ${c.phone ? 'press' : 'hover'} one for the exact time.`,
+    title: 'One-click status',
+    body: 'Saved instantly, with Undo.',
     enter: async () => {
       // Wait for the list to settle (the previous step changed a filter), then open the menu.
       await wait(300)
@@ -143,47 +142,45 @@ const STEPS: Step[] = [
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.identity',
-    title: 'Everything about the customer',
-    body: (c) =>
-      `Status, owner and contact details in one card. Call and Email open your phone or mail app and get the log ready. The arrows at the top move to the previous or next customer${c.phone ? '' : ' (J and K)'}.`,
+    title: 'The customer',
+    body: (c) => `Call, email, edit. Arrows at the top go to the next customer${c.phone ? '' : ' (J / K)'}.`,
   },
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.identity',
     title: 'Two people, one customer',
-    body: 'The hard part of a shared console. Watch: you change the status while a colleague renames the company and saves first. Press Play.',
+    body: 'You and a colleague edit at the same time. Press Play.',
     action: { label: 'Play', run: playConflict },
   },
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.conflict',
     title: 'Nothing is lost',
-    body: 'The save is stopped instead of overwriting the colleague. The panel shows exactly what changed on each side; "Keep mine" merges both, then Save.',
+    body: 'Both changes, side by side. "Keep mine" merges them.',
     enter: async () => {
       if (!document.querySelector('.conflict')) await playConflict()
     },
     leave: closeEditDialog,
+    // Saving the merge resolves the conflict: the tour moves on by itself.
+    doneWhen: () => !document.querySelector('.conflict') && !document.querySelector('dialog[open]'),
   },
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: 'form[aria-label="Add interaction"]',
-    title: 'Log what happened',
-    body: (c) =>
-      `Pick the type, write a line, ${c.phone ? 'tap Add interaction' : 'press Ctrl+Enter'}. A retry after a network drop can never log the same call twice. Below it, the whole history, grouped by day.`,
+    title: 'Log the call',
+    body: (c) => `Type a line, ${c.phone ? 'tap Add' : 'press Ctrl+Enter'}. Never saved twice.`,
   },
   {
     route: '/contacts',
     target: '.jump|.menu-toggle',
     title: 'Jump anywhere',
-    body: (c) =>
-      `${c.phone ? 'Open the menu and tap Jump to' : 'Press Ctrl+K (⌘K on a Mac) on any screen'} to open any customer by name, email or phone, or to run any action: new contact, filters, theme.`,
+    body: (c) => (c.phone ? 'Menu, then Search: any customer, any action.' : 'Ctrl K from any screen: any customer, any action.'),
   },
   {
     route: '/contacts',
     target: '.theme-switch|.menu-toggle',
-    title: 'That is the tour',
-    body: (c) =>
-      `Light or dark: the switch follows your system until you flip it. ${c.lead ? 'Sign in as Noa, an agent, to see a personal queue.' : 'Sign in as Tamar, the team lead, for the whole team: unassigned customers, reassigning, archiving.'}${c.phone ? '' : ' Press ? for the keyboard shortcuts.'}`,
+    title: "That's it",
+    body: (c) => `Flip light or dark here. Then try ${c.lead ? 'Noa, the agent' : 'Tamar, the team lead'}.`,
   },
 ]
 
@@ -224,19 +221,6 @@ export function DemoPanel() {
     window.addEventListener(DEMO_GUIDE_EVENT, start)
     return () => window.removeEventListener(DEMO_GUIDE_EVENT, start)
   }, [start])
-
-  // The first visit after signing in starts the tour once.
-  useEffect(() => {
-    if (!signedIn) return
-    try {
-      if (localStorage.getItem(DONE_KEY)) return
-      localStorage.setItem(DONE_KEY, '1')
-    } catch {
-      return
-    }
-    const t = window.setTimeout(start, 600)
-    return () => window.clearTimeout(t)
-  }, [signedIn, start])
 
   const current = step === null ? null : STEPS[step]
   const closing = useRef(false)
@@ -280,6 +264,7 @@ export function DemoPanel() {
     let frame = 0
     const track = () => {
       const el = firstVisible(current.target!)
+      if (!el) setBox(null)
       if (el) {
         const r = el.getBoundingClientRect()
         setBox((b) => (b && b.top === r.top && b.left === r.left && b.width === r.width && b.height === r.height ? b : { top: r.top, left: r.left, width: r.width, height: r.height }))
@@ -305,6 +290,17 @@ export function DemoPanel() {
     else setStep((s) => (s === null ? null : s + 1))
   }, [step, close])
   const back = useCallback(() => setStep((s) => (s === null || s === 0 ? s : s - 1)), [])
+
+  useEffect(() => {
+    if (!current?.doneWhen || busy) return
+    const timer = window.setInterval(() => {
+      if (current.doneWhen?.()) {
+        conflictPlayed = false // their own save: nothing to restore
+        setStep((s) => (s === null ? null : s + 1))
+      }
+    }, 300)
+    return () => window.clearInterval(timer)
+  }, [current, busy])
 
   useEffect(() => {
     if (step === null) return
@@ -353,7 +349,7 @@ export function DemoPanel() {
       <section className="tour-card" style={cardStyle} role="dialog" aria-label="Demo tour">
         <div className="tour-top">
           <span className="tour-count">
-            Step {step + 1} of {STEPS.length}
+            {step + 1} / {STEPS.length}
           </span>
           <button type="button" className="demo-close" aria-label="Close the tour" onClick={close}>
             <Icon name="close" size={16} />
@@ -373,7 +369,7 @@ export function DemoPanel() {
               window.location.reload()
             }}
           >
-            Reset the demo data
+            Reset demo data
           </button>
         )}
         <div className="tour-actions">
@@ -401,7 +397,7 @@ export function DemoPanel() {
             </button>
           ) : (
             <button type="button" className="btn btn-sm tour-primary" onClick={step === STEPS.length - 1 ? close : next} disabled={busy}>
-              {step === 0 ? 'Start the tour' : step === STEPS.length - 1 ? 'Done' : 'Next'}
+              {step === 0 ? 'Start' : step === STEPS.length - 1 ? 'Done' : 'Next'}
             </button>
           )}
         </div>

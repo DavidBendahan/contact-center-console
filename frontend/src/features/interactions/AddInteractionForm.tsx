@@ -178,7 +178,7 @@ export function AddInteractionForm({ contactId, disabled, onSaved }: Props) {
           {saved === 'created' && 'Saved.'}
           {saved === 'replayed' && 'Saved (it had already been recorded; no duplicate was created).'}
           {!saved && !disabled && (
-            <span className="key-hint" data-tip="Save without the mouse">
+            <span className="key-hint" data-tip="Save">
               <kbd>{MOD_KEY}</kbd> + <kbd>Enter</kbd>
             </span>
           )}

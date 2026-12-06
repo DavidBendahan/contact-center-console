@@ -42,11 +42,11 @@ function greeting(hour: number): string {
 }
 
 const STATUS_TIP: Record<'' | ContactStatus, string> = {
-  '': 'Every customer in this list',
-  new: 'New: not contacted yet',
-  active: 'Active: conversation in progress',
-  pending: 'Pending: waiting on the customer',
-  resolved: 'Resolved: nothing left to do',
+  '': 'Show everyone',
+  new: 'Not contacted yet',
+  active: 'Conversation in progress',
+  pending: 'Waiting on the customer',
+  resolved: 'Nothing left to do',
 }
 
 /** How the list is ordered, in words, for the greeting line. */
@@ -105,7 +105,7 @@ function SortHeader({ column, label, className, firstDirection = 'desc' }: { col
       <button
         type="button"
         className={active ? 'th-sort is-active' : 'th-sort'}
-        data-tip={`Sort by ${label.toLowerCase()}, ${words}`}
+        data-tip={`Sort: ${words}`}
         onClick={() => dispatch(sortChanged({ sort: column, direction: next }))}
       >
         {label}
@@ -306,6 +306,7 @@ export function ContactsListPage() {
           <button
             type="button"
             className="btn btn-secondary desktop-only"
+            data-tip="Load the latest"
             disabled={isFetching}
             onClick={() => {
               dispatch(filtersRefreshed())
@@ -315,7 +316,7 @@ export function ContactsListPage() {
             <Icon name="refresh" />
             Refresh
           </button>
-          <button type="button" className="btn" onClick={openNewContact} data-tip="New contact (N)">
+          <button type="button" className="btn" onClick={openNewContact} data-tip="Add a customer" data-tip-key="N">
             <Icon name="plus" />
             New contact
             <kbd className="btn-kbd" aria-hidden="true">N</kbd>
@@ -332,7 +333,7 @@ export function ContactsListPage() {
               type="button"
               className={active ? 'status-seg is-active' : 'status-seg'}
               aria-pressed={active}
-              data-tip={`${STATUS_TIP[t.key]}. Click to show only these.`}
+              data-tip={STATUS_TIP[t.key]}
               onClick={() => dispatch(statusChanged(t.key))}
             >
               <span className="seg-label">
@@ -445,7 +446,7 @@ export function ContactsListPage() {
                         <td className="cell-muted">
                           <span className="reach">
                             {c.email ? (
-                              <a href={`mailto:${c.email}`} className="reach-link" data-tip={`Write to ${c.name}`} onClick={(e) => e.stopPropagation()}>
+                              <a href={`mailto:${c.email}`} className="reach-link" data-tip="Send an email" onClick={(e) => e.stopPropagation()}>
                                 <Icon name="mail" size={13} />
                                 <span>
                                   <Match text={c.email} q={filters.search} />
@@ -455,7 +456,7 @@ export function ContactsListPage() {
                               <span className="reach-none">No email</span>
                             )}
                             {c.phone ? (
-                              <a href={`tel:${c.phone}`} className="reach-link tabular" data-tip={`Call ${c.name}`} onClick={(e) => e.stopPropagation()}>
+                              <a href={`tel:${c.phone}`} className="reach-link tabular" data-tip="Call" onClick={(e) => e.stopPropagation()}>
                                 <Icon name="phone" size={13} />
                                 <span>
                                   <Match text={c.phone} q={filters.search} />
@@ -477,7 +478,7 @@ export function ContactsListPage() {
                                 <span>{c.assigned_agent.name}</span>
                               </span>
                             ) : (
-                              <span className="tag-unassigned" data-tip="No agent owns this customer yet. Open it to assign one.">
+                              <span className="tag-unassigned" data-tip="No owner yet">
                                 Unassigned
                               </span>
                             )}

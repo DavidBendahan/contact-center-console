@@ -55,7 +55,7 @@ describe('Command palette', () => {
   it('offers actions even with no customer match', async () => {
     const user = userEvent.setup()
     renderWithApp(<Layout />, { route: '/contacts' })
-    await user.click(screen.getByRole('button', { name: /Jump to/ }))
+    await user.click(screen.getByRole('button', { name: /^Search/ }))
     await user.type(await screen.findByRole('combobox'), 'dark')
     expect(await screen.findByRole('option', { name: /Dark theme/ })).toBeInTheDocument()
   })
