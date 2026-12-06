@@ -1,13 +1,16 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Icon } from './Icon'
 
 /**
  * A form in a modal over the current page: Esc, the close button or a click outside closes
  * it, and the page behind is exactly as it was. Built on <dialog> (focus stays inside).
+ * With unsaved changes (`dirty`), those three ask first instead of throwing the work away;
+ * the form's own Cancel button is an explicit choice and closes at once.
  */
-export function FormDialog({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function FormDialog({ open, onClose, title, dirty = false, children }: { open: boolean; onClose: () => void; title: string; dirty?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const [asking, setAsking] = useState(false)
 
   useEffect(() => {
     const d = ref.current
@@ -24,21 +27,48 @@ export function FormDialog({ open, onClose, title, children }: { open: boolean; 
     }
   }, [open])
 
+  function requestClose() {
+    if (dirty) setAsking(true)
+    else close()
+  }
+  function close() {
+    setAsking(false)
+    onClose()
+  }
+
   return (
     <dialog
       ref={ref}
       className="dialog form-dialog"
       aria-labelledby={titleId}
-      onClose={onClose}
+      onCancel={(e) => {
+        // Esc: the browser would close the dialog; decide ourselves.
+        e.preventDefault()
+        requestClose()
+      }}
+      onClose={() => open && close()}
       // Only a press that starts on the backdrop closes it (not a text selection that ends there).
-      onMouseDown={(e) => e.target === ref.current && onClose()}
+      onMouseDown={(e) => e.target === ref.current && requestClose()}
     >
-      <button type="button" className="dialog-x" aria-label="Close" onClick={onClose}>
+      <button type="button" className="dialog-x" aria-label="Close" onClick={requestClose}>
         <Icon name="close" size={18} />
       </button>
       <h2 id={titleId} className="form-dialog-title">
         {title}
       </h2>
+      {asking && (
+        <div className="discard-bar" role="alert">
+          <span>You have unsaved changes.</span>
+          <div className="row">
+            <button type="button" className="btn btn-secondary btn-sm" autoFocus onClick={() => setAsking(false)}>
+              Keep editing
+            </button>
+            <button type="button" className="btn btn-danger-solid btn-sm" onClick={close}>
+              Discard changes
+            </button>
+          </div>
+        </div>
+      )}
       {open && children}
     </dialog>
   )

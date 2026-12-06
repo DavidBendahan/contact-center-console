@@ -192,4 +192,26 @@ describe('ContactDetailPage editing', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reassign' }))
     await vi.waitFor(() => expect(sentVersion).toBe(3))
   })
+
+  it('closing the edit form with unsaved changes asks first instead of throwing them away', async () => {
+    server.use(
+      http.get(`${API}/api/contacts/7`, () => HttpResponse.json({ data: base })),
+      http.get(`${API}/api/contacts/7/interactions`, () => HttpResponse.json({ data: [], meta: { next_cursor: null, per_page: 20 } })),
+    )
+    const user = userEvent.setup()
+    renderWithApp(<ContactDetailPage />, { route: '/contacts/7', path: '/contacts/:id' })
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const company = screen.getByLabelText('Company')
+    await user.clear(company)
+    await user.type(company, 'New Name Ltd')
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByLabelText('Company')).toHaveValue('New Name Ltd')
+
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(screen.getByRole('button', { name: 'Discard changes' }))
+    expect(screen.queryByLabelText('Company')).not.toBeInTheDocument()
+  })
 })

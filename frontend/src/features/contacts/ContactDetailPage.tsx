@@ -64,7 +64,7 @@ function CustomerNav({ id }: { id: number }) {
       {around && around.total > 1 && (
         <span className="pager-mini">
           <span className="muted small tabular">
-            {around.index + 1} of {around.total}
+            {around.index + 1} of {around.total} on this page
           </span>
           {around.prev ? (
             <Link
@@ -118,6 +118,11 @@ export function ContactDetailPage() {
   const [archive, archiveState] = useArchiveContactMutation()
   const [restore, restoreState] = useRestoreContactMutation()
   const [editing, setEditing] = useState(false)
+  const [editDirty, setEditDirty] = useState(false)
+  const closeEdit = () => {
+    setEditing(false)
+    setEditDirty(false)
+  }
   const [confirmArchive, setConfirmArchive] = useState(false)
   const now = useNow()
   // Phone only: secondary facts fold away behind a Details button.
@@ -296,15 +301,16 @@ export function ContactDetailPage() {
         </aside>
 
         <div className="activity">
-          <FormDialog open={editing} onClose={() => setEditing(false)} title={`Edit ${contact.name}`}>
+          <FormDialog open={editing} onClose={closeEdit} title={`Edit ${contact.name}`} dirty={editDirty}>
             <ContactForm
               contact={contact}
               bare
+              onDirtyChange={setEditDirty}
               submitLabel="Save changes"
-              onCancel={() => setEditing(false)}
+              onCancel={closeEdit}
               onSubmit={async (values, version) => {
                 await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
-                setEditing(false)
+                closeEdit()
                 toast({ title: 'Changes saved' })
               }}
             />

@@ -833,3 +833,4 @@ mark.hit { background: #ffe9b0; color: inherit; border-radius: 3px; padding: 0 1
 @media (prefers-reduced-motion: reduce) { .dialog.form-dialog { animation: none; } }
 .form-dialog-title { margin: 0 40px 4px 0; font-size: 20px; line-height: 26px; }
 .dialog.form-dialog .conflict { margin-bottom: 4px; }
+.discard-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 8px 0 12px; padding: 10px 12px; border-radius: var(--r-s); background: var(--row-cursor); border: 1px solid var(--warn-border, #ecd9a8); font-size: 14px; font-weight: 600; color: var(--ink); }

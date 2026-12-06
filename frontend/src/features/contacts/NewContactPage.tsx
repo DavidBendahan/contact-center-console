@@ -16,7 +16,7 @@ import { useCreateContactMutation } from './contactsApi'
 type Owner = { kind: 'unchosen' } | { kind: 'unassigned' } | { kind: 'agent'; id: number }
 
 /** The new-contact form, shown in a dialog over the list (NewContactDialog). */
-export function NewContactForm({ onCreated, onCancel }: { onCreated: (created: Contact) => void; onCancel: () => void }) {
+export function NewContactForm({ onCreated, onCancel, onDirtyChange }: { onCreated: (created: Contact) => void; onCancel: () => void; onDirtyChange?: (dirty: boolean) => void }) {
   const isTeamLead = useAppSelector(selectIsTeamLead)
   const agents = useListAgentsQuery(undefined, { skip: !isTeamLead })
   const [createContact] = useCreateContactMutation()
@@ -62,6 +62,7 @@ export function NewContactForm({ onCreated, onCancel }: { onCreated: (created: C
       {ownerReady ? (
         <ContactForm
           bare
+          onDirtyChange={onDirtyChange}
           submitLabel="Create contact"
           onCancel={onCancel}
           onSubmit={async (values) => {
@@ -97,11 +98,16 @@ export function NewContactDialog() {
     return () => window.removeEventListener(NEW_CONTACT_EVENT, show)
   }, [])
 
-  const close = () => setOpen(false)
+  const [dirty, setDirty] = useState(false)
+  const close = () => {
+    setOpen(false)
+    setDirty(false)
+  }
   return (
-    <FormDialog open={open} onClose={close} title="New contact">
+    <FormDialog open={open} onClose={close} title="New contact" dirty={dirty}>
       <NewContactForm
         key={round}
+        onDirtyChange={setDirty}
         onCancel={close}
         onCreated={(created) => {
           close()

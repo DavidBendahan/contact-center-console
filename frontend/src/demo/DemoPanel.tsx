@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useAppSelector } from '../app/hooks'
 import { Icon } from '../components/Icon'
+import { selectIsTeamLead } from '../features/auth/authSlice'
+import { PHONE_QUERY, useMediaQuery } from '../lib/useMediaQuery'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
 
 export const DEMO_GUIDE_EVENT = 'demo-guide:open'
@@ -14,13 +17,19 @@ interface Step {
   /** What to light up. Several selectors: the first one on screen wins (desktop, then phone). */
   target?: string
   title: string
-  body: string
+  /** Text, or text that depends on who is signed in and on the layout. */
+  body: string | ((c: Ctx) => string)
   /** Runs when the step opens: the tour does the clicking, the visitor watches. */
   enter?: () => void | Promise<void>
   /** Runs when the step is left. */
   leave?: () => void
   /** A button inside the card that performs the step's action. */
   action?: { label: string; run: () => void | Promise<void> }
+}
+
+interface Ctx {
+  lead: boolean
+  phone: boolean
 }
 
 const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms))
@@ -63,7 +72,8 @@ async function playConflict() {
   await waitFor('form label select')
   const select = [...document.querySelectorAll<HTMLLabelElement>('form label')].find((l) => l.textContent?.trim().startsWith('Status'))?.querySelector('select') ?? null
   if (select) {
-    const next = [...select.options].map((o) => o.value).find((v) => v !== select.value && v !== '') ?? 'active'
+    // A contacted customer moves to Active (or Resolved if already Active), never back to New.
+    const next = select.value === 'active' ? 'resolved' : 'active'
     choose(select, next)
   }
   await wait(500)
@@ -78,19 +88,21 @@ const STEPS: Step[] = [
   {
     route: '/contacts',
     title: 'Welcome to the live demo',
-    body: 'You are Noa, an agent. Everything here is the real app: real screens, real rules. The data lives in your browser, so click anything. This tour drives the app for you; use Next, or the arrow keys.',
+    body: (c) =>
+      `${c.lead ? 'You are Tamar, the team lead: you see the whole team.' : 'You are Noa, an agent: you see your own customers.'} Everything here is the real app: real screens, real rules. The data lives in your browser, so click anything. This tour drives the app for you; use Next${c.phone ? '' : ', or the arrow keys'}.`,
   },
   {
     route: '/contacts',
     target: '.status-strip',
     title: 'Your queue at a glance',
-    body: 'Every customer you own, counted by status. Click a tile to see only those customers.',
+    body: (c) => `${c.lead ? 'Every customer on the team' : 'Every customer you own'}, counted by status. Click a tile to see only those customers.`,
   },
   {
     route: '/contacts',
     target: '.filters',
     title: 'Find anyone, sort any way',
-    body: 'Search by name, email, phone or company (matches are highlighted). Filter by status or by last contact, and sort by last contact, status, name or date. Column headers sort too.',
+    body: (c) =>
+      `Search by name, email, phone or company (matches are highlighted). Filter by status${c.lead ? ', agent' : ''} or last contact, and sort by last contact, status, name or date.${c.phone ? '' : ' Column headers sort too.'}`,
     enter: async () => {
       const contacted = (await waitFor('select[aria-label="Filter by last contact"]')) as HTMLSelectElement | null
       if (contacted) choose(contacted, 'quiet')
@@ -129,7 +141,8 @@ const STEPS: Step[] = [
     route: '/contacts',
     target: '.jump|.menu-toggle',
     title: 'Jump anywhere',
-    body: 'Press Ctrl+K (⌘K on a Mac) from any screen to open any customer by name, email or phone, or to run any action: new contact, filters, theme.',
+    body: (c) =>
+      `${c.phone ? 'Open the menu and tap Jump to' : 'Press Ctrl+K (⌘K on a Mac) from any screen'} to open any customer by name, email or phone, or to run any action: new contact, filters, theme.`,
   },
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
@@ -153,7 +166,7 @@ const STEPS: Step[] = [
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.identity',
     title: 'Two people, one customer',
-    body: 'Watch: Noa changes the status while a colleague renames the company and saves first. Press Play.',
+    body: 'Watch: you change the status while a colleague renames the company and saves first. Press Play.',
     action: { label: 'Play', run: playConflict },
   },
   {
@@ -165,7 +178,11 @@ const STEPS: Step[] = [
       if (!document.querySelector('.conflict')) await playConflict()
     },
     // Close the edit dialog again, so the rest of the tour is not behind it.
-    leave: () => document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click(),
+    leave: () => {
+      document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click()
+      // The edit has unsaved changes, so the dialog asks first: the tour discards them.
+      window.setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>('dialog[open] .discard-bar button')].find((x) => /Discard/.test(x.textContent ?? ''))?.click(), 50)
+    },
   },
   {
     target: '.theme-switch|.menu-toggle',
@@ -175,7 +192,8 @@ const STEPS: Step[] = [
   {
     route: '/contacts',
     title: 'That is the tour',
-    body: 'Sign out and sign in as Tamar, the team lead, to see the whole team, unassigned customers, reassigning and archiving. Press ? any time for the keyboard shortcuts.',
+    body: (c) =>
+      `${c.lead ? 'Sign out and sign in as Noa, an agent, to see a personal queue.' : 'Sign out and sign in as Tamar, the team lead, to see the whole team, unassigned customers, reassigning and archiving.'}${c.phone ? '' : ' Press ? any time for the keyboard shortcuts.'}`,
   },
 ]
 
@@ -208,6 +226,8 @@ export function DemoPanel() {
     return () => window.cancelAnimationFrame(frame)
   }, [step])
   const signedIn = pathname !== '/login'
+  const isLead = useAppSelector(selectIsTeamLead)
+  const isPhone = useMediaQuery(PHONE_QUERY)
 
   const start = useCallback(() => setStep(0), [])
   useEffect(() => {
@@ -335,7 +355,7 @@ export function DemoPanel() {
           <span style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
         </div>
         <h2>{current.title}</h2>
-        <p>{current.body}</p>
+        <p>{typeof current.body === 'string' ? current.body : current.body({ lead: isLead, phone: isPhone })}</p>
         {step === STEPS.length - 1 && (
           <button
             type="button"

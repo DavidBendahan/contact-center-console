@@ -156,6 +156,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
         <input
           ref={input}
           role="combobox"
+          aria-label="Search customers and actions"
           aria-expanded="true"
           aria-controls={listId}
           aria-activedescendant={items.length ? `${listId}-${current}` : undefined}

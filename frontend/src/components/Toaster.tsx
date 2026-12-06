@@ -8,7 +8,9 @@ const ICON: Record<NonNullable<ToastInput['tone']>, IconName> = { success: 'chec
 
 function ToastItem({ t }: { t: Toast }) {
   // The toast waits while the pointer or the keyboard focus is on it (time to read, or to Undo).
-  const [held, setHeld] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const held = hovered || focused
   useEffect(() => {
     if (!t.duration || held) return
     const timer = window.setTimeout(() => dismissToast(t.id), t.duration)
@@ -19,10 +21,10 @@ function ToastItem({ t }: { t: Toast }) {
     <div
       className={`toast toast-${t.tone}`}
       role={t.tone === 'error' ? 'alert' : 'status'}
-      onMouseEnter={() => setHeld(true)}
-      onMouseLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && setFocused(false)}
     >
       <span className="toast-icon" aria-hidden="true">
         <Icon name={ICON[t.tone ?? 'success']} size={16} />

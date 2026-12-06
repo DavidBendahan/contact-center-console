@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { toAppError, type AppError } from '../../api/errors'
 import { CONTACT_STATUSES, type Contact, type ContactInput, type ContactStatus } from '../../api/types'
 import { ErrorBanner } from '../../components/ErrorBanner'
@@ -53,6 +53,8 @@ interface Props {
   onCancel: () => void
   /** Inside a dialog: no card, no heading (the dialog has its own). */
   bare?: boolean
+  /** Told whenever the form gains or loses unsaved changes (the dialog guards closing). */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 /**
@@ -67,7 +69,7 @@ interface Props {
  *    which of those their own save would overwrite, and decides. Nothing is overwritten
  *    without a person choosing it.
  */
-export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false }: Props) {
+export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false, onDirtyChange }: Props) {
   const isEdit = contact !== undefined
   const [baseline, setBaseline] = useState<FormValues>(() => valuesOf(contact))
   const [values, setValues] = useState<FormValues>(() => valuesOf(contact))
@@ -79,6 +81,10 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = f
   const set = (key: Field) => (value: string) => setValues((v) => ({ ...v, [key]: value }))
   const changes = isEdit ? changedFields(values, baseline) : normalise(values)
   const nothingToSave = isEdit && Object.keys(changes).length === 0
+  const dirty = (Object.keys(values) as Field[]).some((k) => (values[k] ?? '') !== (baseline[k] ?? ''))
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
 
   async function save(event?: FormEvent) {
     event?.preventDefault()
