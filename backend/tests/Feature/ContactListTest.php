@@ -145,6 +145,8 @@ class ContactListTest extends TestCase
         $thisWeek = $make('3 days');
         $tenDays = $make('10 days');
         $quiet = $make('20 days');
+        $quietButResolved = $make('30 days');
+        $quietButResolved->forceFill(['status' => 'resolved'])->save();
         $never = $make(null);
 
         $this->assertListIds('/api/contacts?contacted=today', [$today->id]);
@@ -154,7 +156,7 @@ class ContactListTest extends TestCase
         $this->getJson('/api/contacts?contacted=yesterday')->assertStatus(422)->assertJsonValidationErrors('contacted');
         // The status counts describe the scope, not the last-contact filter.
         $this->getJson('/api/contacts/stats?contacted=today')->assertOk()->assertJsonPath('data.active', 5);
-        unset($tenDays);
+        unset($tenDays, $quietButResolved);
     }
 
     public function test_a_cursor_cannot_be_reused_under_a_different_sort(): void

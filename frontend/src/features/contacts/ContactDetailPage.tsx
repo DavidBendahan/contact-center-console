@@ -264,7 +264,7 @@ export function ContactDetailPage() {
                 </dd>
               </div>
               <div className="fact more">
-                <dt>Last interaction</dt>
+                <dt>Last contact</dt>
                 <dd>
                   <LastContactChip iso={contact.last_interaction_at} now={now} status={contact.status} focusable />
                 </dd>

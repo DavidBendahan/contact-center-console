@@ -66,8 +66,15 @@ export function forgetRecent(userId: number, id: number): void {
   }
 }
 
-/** On sign-out: the in-memory list belonged to the previous session. */
-export function forgetList(): void {
+/** On sign-out: the in-memory list and the recent customers belonged to that session. */
+export function forgetList(userId?: number): void {
+  if (userId !== undefined) {
+    try {
+      localStorage.removeItem(recentKey(userId))
+    } catch {
+      // ignore
+    }
+  }
   entries = []
   lastOpened = null
 }

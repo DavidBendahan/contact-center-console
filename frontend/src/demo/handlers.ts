@@ -231,7 +231,7 @@ export const handlers = [
       const a = age(r)
       if (contacted === 'today' && (a === null || a > DAY)) return false
       if (contacted === 'week' && (a === null || a > 7 * DAY)) return false
-      if (contacted === 'quiet' && (a === null || a <= 14 * DAY)) return false
+      if (contacted === 'quiet' && (a === null || a <= 14 * DAY || r.status === 'resolved')) return false
       if (contacted === 'never' && a !== null) return false
       if (!search) return true
       return (

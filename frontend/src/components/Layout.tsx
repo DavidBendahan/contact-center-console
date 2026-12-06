@@ -70,7 +70,7 @@ export function Layout() {
     setLogoutError(null)
     try {
       await logout().unwrap()
-      forgetList()
+      forgetList(user?.id)
       // The session listener clears every cached response on a successful logout.
       navigate('/login', { replace: true })
     } catch (e) {

@@ -39,7 +39,8 @@ final class ContactListQuery
         match ($filters['contacted'] ?? null) {
             'today' => $query->where('last_interaction_at', '>=', now()->subDay()),
             'week' => $query->where('last_interaction_at', '>=', now()->subDays(7)),
-            'quiet' => $query->where('last_interaction_at', '<', now()->subDays(14)),
+            // Quiet = needs a follow-up: resolved customers need nothing, so they are left out.
+            'quiet' => $query->where('last_interaction_at', '<', now()->subDays(14))->where('status', '!=', 'resolved'),
             'never' => $query->whereNull('last_interaction_at'),
             default => null,
         };

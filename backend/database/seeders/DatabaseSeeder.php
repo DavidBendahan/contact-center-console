@@ -145,5 +145,7 @@ class DatabaseSeeder extends Seeder
 
         // Same statement the reconciliation job runs, over the whole (small) table.
         DB::statement('UPDATE contacts c SET last_interaction_at = (SELECT MAX(i.occurred_at) FROM interactions i WHERE i.contact_id = c.id)');
+        // Never contacted means New, whatever status was drawn above (Active means "conversation in progress").
+        DB::table('contacts')->whereNull('last_interaction_at')->update(['status' => 'new']);
     }
 }

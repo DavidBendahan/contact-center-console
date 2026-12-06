@@ -65,6 +65,14 @@ function choose(select: HTMLSelectElement, value: string) {
   select.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+/** Close the edit dialog the conflict left open (discarding the staged edit). */
+function closeEditDialog() {
+  document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click()
+  window.setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>('dialog[open] .discard-bar button')].find((x) => /Discard/.test(x.textContent ?? ''))?.click(), 50)
+}
+
+let conflictPlayed = false
+
 /** The edit conflict, played out: Noa edits, a colleague saves first, Noa saves. */
 async function playConflict() {
   const edit = await waitFor('.identity-actions button[aria-pressed]')
@@ -78,6 +86,7 @@ async function playConflict() {
   }
   await wait(500)
   simulateColleagueEdit(DEMO_CUSTOMER)
+  conflictPlayed = true
   await wait(400)
   const save = [...document.querySelectorAll<HTMLButtonElement>('form button[type="submit"]')].find((b) => /save/i.test(b.textContent ?? ''))
   save?.click()
@@ -89,20 +98,20 @@ const STEPS: Step[] = [
     route: '/contacts',
     title: 'Welcome to the live demo',
     body: (c) =>
-      `${c.lead ? 'You are Tamar, the team lead: you see the whole team.' : 'You are Noa, an agent: you see your own customers.'} Everything here is the real app: real screens, real rules. The data lives in your browser, so click anything. This tour drives the app for you; use Next${c.phone ? '' : ', or the arrow keys'}.`,
+      `${c.lead ? 'You are Tamar, the team lead: you see the whole team.' : 'You are Noa, an agent: you see your own customers.'} These are the real screens; the data lives in your browser, so nothing you do leaves this device. The tour clicks for you: press ${c.phone ? 'Next' : 'Next or the → key'}.`,
   },
   {
     route: '/contacts',
     target: '.status-strip',
     title: 'Your queue at a glance',
-    body: (c) => `${c.lead ? 'Every customer on the team' : 'Every customer you own'}, counted by status. Click a tile to see only those customers.`,
+    body: (c) => `${c.lead ? 'Every customer on the team' : 'Every customer you own'}, counted by status. ${c.phone ? 'Tap' : 'Click'} a tile to see only those customers.`,
   },
   {
     route: '/contacts',
     target: '.filters',
     title: 'Find anyone, sort any way',
     body: (c) =>
-      `Search by name, email, phone or company (matches are highlighted). Filter by status${c.lead ? ', agent' : ''} or last contact, and sort by last contact, status, name or date.${c.phone ? '' : ' Column headers sort too.'}`,
+      `Search by name, email, phone or company. Filter by ${c.lead ? 'agent, ' : ''}status or last contact, and sort by last contact, status, name or date${c.phone ? '' : ' (column headers sort too)'}. Here: customers quiet for two weeks, the ones worth a follow-up.`,
     enter: async () => {
       const contacted = (await waitFor('select[aria-label="Filter by last contact"]')) as HTMLSelectElement | null
       if (contacted) choose(contacted, 'quiet')
@@ -116,7 +125,7 @@ const STEPS: Step[] = [
     route: '/contacts',
     target: '.status-menu',
     title: 'Change a status in one click',
-    body: 'Each status says what it means. The change saves at once, and the confirmation has Undo, in case of a slip.',
+    body: (c) => `Each status says what it means. The change saves at once, and the confirmation has Undo. Every date is a label too: ${c.phone ? 'press' : 'hover'} one for the exact time.`,
     enter: async () => {
       // Wait for the list to settle (the previous step changed a filter), then open the menu.
       await wait(300)
@@ -132,41 +141,17 @@ const STEPS: Step[] = [
     leave: pressEscape,
   },
   {
-    route: '/contacts',
-    target: '.table tbody tr:first-child td:nth-last-child(2) .chip|.rows li:first-child .row-side .chip',
-    title: 'When did we last talk?',
-    body: 'Every date is a label. Hover one for the exact date and time. An amber outline means two weeks without contact: worth a follow-up.',
-  },
-  {
-    route: '/contacts',
-    target: '.jump|.menu-toggle',
-    title: 'Jump anywhere',
-    body: (c) =>
-      `${c.phone ? 'Open the menu and tap Jump to' : 'Press Ctrl+K (⌘K on a Mac) from any screen'} to open any customer by name, email or phone, or to run any action: new contact, filters, theme.`,
-  },
-  {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.identity',
     title: 'Everything about the customer',
-    body: 'Status, owner and contact details in one card. Call and Email open your phone or mail app and get the log ready. The arrows at the top move to the previous or next customer (J and K).',
-  },
-  {
-    route: `/contacts/${DEMO_CUSTOMER}`,
-    target: 'form[aria-label="Add interaction"]',
-    title: 'Log what happened',
-    body: 'Pick the type, write a line, press Ctrl+Enter. A retry after a network drop can never log the same call twice.',
-  },
-  {
-    route: `/contacts/${DEMO_CUSTOMER}`,
-    target: 'section[aria-label="Interaction history"]',
-    title: 'The whole history, by day',
-    body: 'Newest first, grouped by day, with who logged each entry and when.',
+    body: (c) =>
+      `Status, owner and contact details in one card. Call and Email open your phone or mail app and get the log ready. The arrows at the top move to the previous or next customer${c.phone ? '' : ' (J and K)'}.`,
   },
   {
     route: `/contacts/${DEMO_CUSTOMER}`,
     target: '.identity',
     title: 'Two people, one customer',
-    body: 'Watch: you change the status while a colleague renames the company and saves first. Press Play.',
+    body: 'The hard part of a shared console. Watch: you change the status while a colleague renames the company and saves first. Press Play.',
     action: { label: 'Play', run: playConflict },
   },
   {
@@ -177,23 +162,28 @@ const STEPS: Step[] = [
     enter: async () => {
       if (!document.querySelector('.conflict')) await playConflict()
     },
-    // Close the edit dialog again, so the rest of the tour is not behind it.
-    leave: () => {
-      document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click()
-      // The edit has unsaved changes, so the dialog asks first: the tour discards them.
-      window.setTimeout(() => [...document.querySelectorAll<HTMLButtonElement>('dialog[open] .discard-bar button')].find((x) => /Discard/.test(x.textContent ?? ''))?.click(), 50)
-    },
+    leave: closeEditDialog,
   },
   {
-    target: '.theme-switch|.menu-toggle',
-    title: 'Light or dark',
-    body: 'The app follows your system until you flip this switch.',
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: 'form[aria-label="Add interaction"]',
+    title: 'Log what happened',
+    body: (c) =>
+      `Pick the type, write a line, ${c.phone ? 'tap Add interaction' : 'press Ctrl+Enter'}. A retry after a network drop can never log the same call twice. Below it, the whole history, grouped by day.`,
   },
   {
     route: '/contacts',
+    target: '.jump|.menu-toggle',
+    title: 'Jump anywhere',
+    body: (c) =>
+      `${c.phone ? 'Open the menu and tap Jump to' : 'Press Ctrl+K (⌘K on a Mac) on any screen'} to open any customer by name, email or phone, or to run any action: new contact, filters, theme.`,
+  },
+  {
+    route: '/contacts',
+    target: '.theme-switch|.menu-toggle',
     title: 'That is the tour',
     body: (c) =>
-      `${c.lead ? 'Sign out and sign in as Noa, an agent, to see a personal queue.' : 'Sign out and sign in as Tamar, the team lead, to see the whole team, unassigned customers, reassigning and archiving.'}${c.phone ? '' : ' Press ? any time for the keyboard shortcuts.'}`,
+      `Light or dark: the switch follows your system until you flip it. ${c.lead ? 'Sign in as Noa, an agent, to see a personal queue.' : 'Sign in as Tamar, the team lead, for the whole team: unassigned customers, reassigning, archiving.'}${c.phone ? '' : ' Press ? for the keyboard shortcuts.'}`,
   },
 ]
 
@@ -251,13 +241,18 @@ export function DemoPanel() {
   const current = step === null ? null : STEPS[step]
   const closing = useRef(false)
 
-  // Enter a step: go to its page, run its action, find its target.
+  // Enter a step: go to its page, run its action, find its target. (navigate changes on every
+  // location change; through a ref, a visitor's own click is never undone by the tour.)
+  const navigateRef = useRef(navigate)
+  useEffect(() => {
+    navigateRef.current = navigate
+  }, [navigate])
   useEffect(() => {
     if (!current) return
     let alive = true
     void (async () => {
       setBox(null)
-      if (current.route && window.location.pathname !== current.route) navigate(current.route)
+      if (current.route && window.location.pathname !== current.route) navigateRef.current(current.route)
       if (current.enter) {
         setBusy(true)
         await current.enter()
@@ -277,7 +272,7 @@ export function DemoPanel() {
       if (!closing.current) current.leave?.()
       closing.current = false
     }
-  }, [current, navigate])
+  }, [current])
 
   // Follow the target while the page moves.
   useLayoutEffect(() => {
@@ -298,17 +293,30 @@ export function DemoPanel() {
   const close = useCallback(() => {
     closing.current = true
     setStep(null)
+    // Leave the demo as it was: no edit dialog left open, Orlo Rice's company back as before.
+    if (conflictPlayed) {
+      closeEditDialog()
+      simulateColleagueEdit(DEMO_CUSTOMER)
+      conflictPlayed = false
+    }
   }, [])
-  const next = useCallback(() => setStep((s) => (s === null ? null : s + 1 < STEPS.length ? s + 1 : null)), [])
+  const next = useCallback(() => {
+    if (step !== null && step + 1 >= STEPS.length) close()
+    else setStep((s) => (s === null ? null : s + 1))
+  }, [step, close])
   const back = useCallback(() => setStep((s) => (s === null || s === 0 ? s : s - 1)), [])
 
   useEffect(() => {
     if (step === null) return
     const onKey = (e: KeyboardEvent) => {
       if (!e.isTrusted) return // the tour's own key presses (closing a menu) must not move it
+      // Keys meant for the app (typing, a menu, the palette or a dialog) are not the tour's.
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return
+      if (document.querySelector('.status-menu, dialog[open]')) return
       if (e.key === 'ArrowRight' && !busy) next()
       else if (e.key === 'ArrowLeft' && !busy) back()
-      else if (e.key === 'Escape' && !document.querySelector('.status-menu')) close()
+      else if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

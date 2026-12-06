@@ -101,6 +101,7 @@ export function ContactFilters() {
         </label>
       )}
 
+      {!isPhone && (
       <label className={filters.status ? 'tool is-set' : 'tool'} data-tip="Show only customers in one status">
         <span className="tool-label">Status</span>
         <select aria-label="Filter by status" value={filters.status} onChange={(e) => dispatch(statusChanged(e.target.value as ContactStatus | ''))}>
@@ -112,8 +113,10 @@ export function ContactFilters() {
           ))}
         </select>
       </label>
+      )}
 
       <label className={filters.contacted ? 'tool is-set' : 'tool'} data-tip="Filter by when the customer was last contacted">
+        <Icon name="clock" size={15} />
         <span className="tool-label">Last contact</span>
         <select aria-label="Filter by last contact" value={filters.contacted} onChange={(e) => dispatch(contactedChanged(e.target.value as ContactedFilter | ''))}>
           {CONTACTED_OPTIONS.map((o) => (
@@ -143,10 +146,13 @@ export function ContactFilters() {
         </select>
       </label>
 
-      {(filters.status || filters.contacted || filters.search) && (
+      {/* Always in the row (hidden when there is nothing to clear), so the table never jumps. */}
+      {(
         <button
           type="button"
           className="btn-link clear-filters"
+          style={filters.status || filters.contacted || filters.search ? undefined : { visibility: 'hidden' }}
+          tabIndex={filters.status || filters.contacted || filters.search ? undefined : -1}
           onClick={() => {
             dispatch(statusChanged(''))
             dispatch(contactedChanged(''))

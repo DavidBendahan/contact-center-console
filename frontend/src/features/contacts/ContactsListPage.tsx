@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { CONTACT_STATUSES, type ContactSort, type ContactStatus } from '../../api/types'
 import { toAppError } from '../../api/errors'
@@ -153,6 +153,13 @@ export function ContactsListPage() {
     setSeenIds(ids)
     setCursor(contacts.findIndex((c) => c.id === back))
   }
+  // A new page starts at its top, not where the previous one was scrolled to.
+  const lastPage = useRef(pageNumber)
+  useEffect(() => {
+    if (pageNumber === lastPage.current) return
+    lastPage.current = pageNumber
+    document.querySelector('.panel')?.scrollIntoView?.({ block: 'start' })
+  }, [pageNumber])
   // Remember this page for the customer page's previous / next buttons.
   useEffect(() => {
     rememberList(contacts)
@@ -224,9 +231,26 @@ export function ContactsListPage() {
   // and the last-contact filter, so then only the page number is shown).
   const viewTotal = filters.search || filters.contacted ? undefined : filters.status ? counts?.[filters.status] : total
   const firstRow = (pageNumber - 1) * 25 + 1
-  const shown = contacts.length === 0 ? 'No customers' : viewTotal !== undefined ? `Showing ${firstRow}–${firstRow + contacts.length - 1} of ${viewTotal}` : `Page ${pageNumber}`
+  // With a search or the last-contact filter on, the status counts do not apply: say what is
+  // shown instead (exact on the last page, "more than" while pages remain).
+  const narrowed = filters.search !== '' || filters.contacted !== ''
+  const onePage = pageNumber === 1 && !nextCursor
+  const matchCount = !nextCursor ? (pageNumber - 1) * 25 + contacts.length : null
+  const matches = narrowed
+    ? matchCount !== null
+      ? `${matchCount} ${matchCount === 1 ? 'customer matches' : 'customers match'}.`
+      : `More than ${pageNumber * 25} customers match.`
+    : null
+  const shown =
+    contacts.length === 0
+      ? 'No customers'
+      : viewTotal !== undefined
+        ? `Showing ${firstRow}–${firstRow + contacts.length - 1} of ${viewTotal}`
+        : `Showing ${firstRow}–${firstRow + contacts.length - 1}${matchCount !== null ? ` of ${matchCount}` : ''}`
   const of = filters.status !== '' && counts ? `${counts[filters.status] ?? 0} ${STATUS_LABEL[filters.status].toLowerCase()} of ${total}` : null
-  const subtitle = isTeamLead
+  const subtitle = matches
+    ? matches
+    : isTeamLead
     ? unassignedView
       ? of
         ? `${of} unassigned.`
@@ -375,7 +399,7 @@ export function ContactsListPage() {
                   </ul>
                 )
               ) : (
-                <table className="table">
+                <table className={showAgent ? 'table table-lead' : 'table'}>
                   <colgroup>
                     {columns.map((c) => (
                       <col key={c} className={c} />
@@ -387,7 +411,7 @@ export function ContactsListPage() {
                       <th>Contact</th>
                       <SortHeader column="status" label="Status" firstDirection="asc" />
                       {showAgent && <th>Agent</th>}
-                      <SortHeader column="last_interaction_at" label="Last interaction" />
+                      <SortHeader column="last_interaction_at" label="Last contact" />
                       <SortHeader column="created_at" label="Customer since" className="cell-created" />
                     </tr>
                   </thead>
@@ -481,9 +505,9 @@ export function ContactsListPage() {
           )
         )}
 
-        <nav className="pager" aria-label="Pagination">
+        <nav className={onePage ? 'pager pager-single' : 'pager'} aria-label="Pagination">
           <span className="muted small tabular">{shown}</span>
-          <div className="pager-buttons">
+          <div className="pager-buttons" hidden={onePage}>
             <button type="button" className="btn btn-secondary" disabled={pageNumber <= 1 || isFetching} onClick={() => dispatch(previousPage())}>
               Previous
             </button>

@@ -40,7 +40,7 @@ export function LastContactChip({ iso, now, status, focusable }: ChipProps & { i
   }
   const tip = iso ? `${formatDateTime(iso)} · ${meaning}` : RECENCY_TIP.never
   return (
-    <span className={`chip chip-${r}`} data-tip={tip} aria-label={`Last interaction ${formatRelative(iso, now)}. ${tip}`} tabIndex={focusable ? 0 : undefined} role="img">
+    <span className={`chip chip-${r}`} data-tip={tip} aria-label={`Last contact ${formatRelative(iso, now)}. ${tip}`} tabIndex={focusable ? 0 : undefined} role="img">
       <Icon name="clock" size={13} />
       <span aria-hidden="true">{formatRelative(iso, now)}</span>
     </span>
