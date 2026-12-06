@@ -4,6 +4,8 @@ import { ErrorBanner } from '../../components/ErrorBanner'
 import { TimelineSkeleton } from '../../components/TimelineSkeleton'
 import { Icon, type IconName } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
+import { useAppSelector } from '../../app/hooks'
+import { selectCurrentUser } from '../auth/authSlice'
 import { useListInteractionsQuery } from './interactionsApi'
 
 const ICON: Record<string, IconName> = { phone: 'phone', email: 'mail', sms: 'sms', chat: 'chat' }
@@ -57,6 +59,7 @@ interface PageProps {
 }
 
 function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, onBoundaryMoved, highlightFirst }: PageProps) {
+  const me = useAppSelector(selectCurrentUser)
   const { currentData: data, error, isLoading, isFetching, refetch } = useListInteractionsQuery({ contactId, cursor })
   const actualNext = data?.meta.next_cursor ?? null
 
@@ -121,7 +124,11 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
               <time dateTime={i.timestamp} className="chip chip-plain chip-time" data-tip={formatDateTime(i.timestamp)}>
                 {timeOnly.format(new Date(i.timestamp))}
               </time>
-              <span className="timeline-by">by {i.created_by?.name ?? 'Unknown'}</span>
+              {i.created_by && i.created_by.id === me?.id ? (
+                <span className="timeline-by is-me">by you</span>
+              ) : (
+                <span className="timeline-by">by {i.created_by?.name ?? 'Unknown'}</span>
+              )}
             </div>
             <p className="note">{i.note}</p>
           </div>

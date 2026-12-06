@@ -21,6 +21,8 @@ import {
   previousPage,
   searchChanged,
   selectContactFilters,
+  SORT_KEY,
+  contactedChanged,
   sortChanged,
   selectListParams,
   selectPageNumber,
@@ -51,6 +53,10 @@ const ORDER: Record<string, string> = {
   'last_interaction_at:asc': 'longest without contact first',
   'created_at:desc': 'newest customers first',
   'created_at:asc': 'oldest customers first',
+  'status:asc': 'by status, new first',
+  'status:desc': 'by status, resolved first',
+  'name:asc': 'by name, A to Z',
+  'name:desc': 'by name, Z to A',
 }
 
 /** Marks the part of `text` that matches the search, so it is obvious why a row is here. */
@@ -85,17 +91,19 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 /** A column header that sorts the list: click once for newest first, again to flip. */
-function SortHeader({ column, label }: { column: ContactSort; label: string }) {
+function SortHeader({ column, label, className, firstDirection = 'desc' }: { column: ContactSort; label: string; className?: string; firstDirection?: 'asc' | 'desc' }) {
   const dispatch = useAppDispatch()
   const { sort, direction } = useAppSelector(selectContactFilters)
   const active = sort === column
-  const next = active && direction === 'desc' ? 'asc' : 'desc'
+  const next = active ? (direction === 'desc' ? 'asc' : 'desc') : firstDirection
+  const words =
+    column === 'name' ? (next === 'asc' ? 'A to Z' : 'Z to A') : column === 'status' ? (next === 'asc' ? 'New to Resolved' : 'Resolved to New') : next === 'desc' ? 'newest first' : 'oldest first'
   return (
-    <th aria-sort={active ? (direction === 'desc' ? 'descending' : 'ascending') : 'none'}>
+    <th className={className} aria-sort={active ? (direction === 'desc' ? 'descending' : 'ascending') : 'none'}>
       <button
         type="button"
         className={active ? 'th-sort is-active' : 'th-sort'}
-        data-tip={`Sort by ${label.toLowerCase()}, ${next === 'desc' ? 'newest' : 'oldest'} first`}
+        data-tip={`Sort by ${label.toLowerCase()}, ${words}`}
         onClick={() => dispatch(sortChanged({ sort: column, direction: next }))}
       >
         {label}
@@ -161,7 +169,15 @@ export function ContactsListPage() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      // Down arrow in the search box steps into the results.
+      if (e.key === 'ArrowDown' && e.target instanceof HTMLInputElement && e.target.id === 'contact-search') {
+        e.preventDefault()
+        e.target.blur()
+        setCursor(0)
+        return
+      }
+      if (isTyping(e.target)) return
       if (document.querySelector('.status-menu, dialog[open]')) return
       const count = document.querySelectorAll('[data-row]').length
       if ((e.key === 'j' || e.key === 'ArrowDown') && count) {
@@ -175,6 +191,8 @@ export function ContactsListPage() {
         return
       }
       if (e.key === 'Enter') {
+        // Enter on a focused button or link does that control's job, not "open the cursor row".
+        if (e.target instanceof HTMLElement && e.target.closest('button, a, [role="menuitemradio"]')) return
         const row = document.querySelector<HTMLElement>('[data-row].is-cursor')
         const id = row?.dataset.id
         if (id) {
@@ -214,12 +232,20 @@ export function ContactsListPage() {
     { key: '', label: unassignedView ? 'All unassigned' : 'All', value: total },
     ...CONTACT_STATUSES.map((s) => ({ key: s, label: STATUS_LABEL[s], value: counts?.[s] })),
   ]
-  const columns = showAgent ? [24, 24, 12, 16, 12, 12] : [30, 28, 14, 14, 14]
-  const hasFilters = filters.search !== '' || filters.status !== ''
+  const columns = showAgent ? ['col-customer', 'col-contact', 'col-status', 'col-agent', 'col-last', 'col-created'] : ['col-customer', 'col-contact', 'col-status', 'col-last', 'col-created']
+  useEffect(() => {
+    try {
+      localStorage.setItem(SORT_KEY, `${filters.sort}:${filters.direction}`)
+    } catch {
+      // storage unavailable: the order just is not remembered
+    }
+  }, [filters.sort, filters.direction])
+  const hasFilters = filters.search !== '' || filters.status !== '' || filters.contacted !== ''
 
   function clearFilters() {
     dispatch(searchChanged(''))
     dispatch(statusChanged(''))
+    dispatch(contactedChanged(''))
   }
 
   const empty = (
@@ -343,18 +369,18 @@ export function ContactsListPage() {
               ) : (
                 <table className="table">
                   <colgroup>
-                    {columns.map((w, i) => (
-                      <col key={i} style={{ width: `${w}%` }} />
+                    {columns.map((c) => (
+                      <col key={c} className={c} />
                     ))}
                   </colgroup>
                   <thead>
                     <tr>
-                      <th>Customer</th>
+                      <SortHeader column="name" label="Customer" firstDirection="asc" />
                       <th>Contact</th>
-                      <th data-tip="Click a status to change it">Status</th>
+                      <SortHeader column="status" label="Status" firstDirection="asc" />
                       {showAgent && <th>Agent</th>}
                       <SortHeader column="last_interaction_at" label="Last interaction" />
-                      <SortHeader column="created_at" label="Created" />
+                      <SortHeader column="created_at" label="Customer since" className="cell-created" />
                     </tr>
                   </thead>
                   <tbody>
@@ -428,7 +454,7 @@ export function ContactsListPage() {
                         <td>
                           <LastContactChip iso={c.last_interaction_at} now={now} status={c.status} />
                         </td>
-                        <td>
+                        <td className="cell-created">
                           <DateChip iso={c.created_at} label="Customer since" />
                         </td>
                       </tr>

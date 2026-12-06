@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon, type IconName } from './Icon'
 
@@ -7,14 +7,23 @@ import { dismissToast, useToasts, type Toast, type ToastInput } from '../lib/toa
 const ICON: Record<NonNullable<ToastInput['tone']>, IconName> = { success: 'check', info: 'info', warning: 'alert', error: 'alert' }
 
 function ToastItem({ t }: { t: Toast }) {
+  // The toast waits while the pointer or the keyboard focus is on it (time to read, or to Undo).
+  const [held, setHeld] = useState(false)
   useEffect(() => {
-    if (!t.duration) return
+    if (!t.duration || held) return
     const timer = window.setTimeout(() => dismissToast(t.id), t.duration)
     return () => window.clearTimeout(timer)
-  }, [t.id, t.duration])
+  }, [t.id, t.duration, held])
   const act = t.action
   return (
-    <div className={`toast toast-${t.tone}`} role={t.tone === 'error' ? 'alert' : 'status'}>
+    <div
+      className={`toast toast-${t.tone}`}
+      role={t.tone === 'error' ? 'alert' : 'status'}
+      onMouseEnter={() => setHeld(true)}
+      onMouseLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={() => setHeld(false)}
+    >
       <span className="toast-icon" aria-hidden="true">
         <Icon name={ICON[t.tone ?? 'success']} size={16} />
       </span>

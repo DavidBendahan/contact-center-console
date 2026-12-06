@@ -73,13 +73,17 @@ class ContactListTest extends TestCase
         $this->actingAsTeamLead();
         $tie = Carbon::parse('2026-06-01 12:00:00');
         for ($i = 0; $i < 23; $i++) {
-            $c = Contact::factory()->create(['created_at' => $i % 4 === 0 ? $tie : Carbon::parse('2026-01-01')->addDays($i)]);
+            $c = Contact::factory()->create([
+                'created_at' => $i % 4 === 0 ? $tie : Carbon::parse('2026-01-01')->addDays($i),
+                'status' => ['new', 'active', 'pending', 'resolved'][$i % 4], // many ties per status
+                'name' => $i % 6 === 0 ? 'Same Name' : "Person {$i}", // ties on name too
+            ]);
             if ($i % 3 !== 0) { // a third never contacted
                 $c->forceFill(['last_interaction_at' => $i % 5 === 0 ? $tie : Carbon::parse('2026-02-01')->addHours($i)])->save();
             }
         }
 
-        foreach (['created_at', 'last_interaction_at'] as $sort) {
+        foreach (['created_at', 'last_interaction_at', 'status', 'name'] as $sort) {
             foreach (['asc', 'desc'] as $direction) {
                 $expected = collect($this->getJson("/api/contacts?sort={$sort}&direction={$direction}&per_page=100")->json('data'))->pluck('id')->all();
 
@@ -98,6 +102,59 @@ class ContactListTest extends TestCase
                 $this->assertSame($expected, $seen, "Paging {$sort} {$direction} skipped, repeated or reordered rows");
             }
         }
+    }
+
+    public function test_sort_by_status_follows_the_workflow_order_not_the_alphabet(): void
+    {
+        $this->actingAsTeamLead();
+        $resolved = Contact::factory()->create(['status' => 'resolved']);
+        $active = Contact::factory()->create(['status' => 'active']);
+        $new = Contact::factory()->create(['status' => 'new']);
+        $pending = Contact::factory()->create(['status' => 'pending']);
+
+        $asc = collect($this->getJson('/api/contacts?sort=status&direction=asc')->json('data'))->pluck('id')->all();
+        $this->assertSame([$new->id, $active->id, $pending->id, $resolved->id], $asc);
+
+        // The rank follows a status change made through the API.
+        $this->patchJson("/api/contacts/{$resolved->id}", ['status' => 'new', 'version' => $resolved->version])->assertOk();
+        $asc = collect($this->getJson('/api/contacts?sort=status&direction=asc')->json('data'))->pluck('id')->all();
+        $this->assertSame([$resolved->id, $new->id, $active->id, $pending->id], $asc); // same rank: id breaks the tie
+    }
+
+    public function test_sort_by_name_is_alphabetical(): void
+    {
+        $this->actingAsTeamLead();
+        $c = Contact::factory()->create(['name' => 'Carmel']);
+        $a = Contact::factory()->create(['name' => 'Amit']);
+        $b = Contact::factory()->create(['name' => 'Batya']);
+
+        $ids = collect($this->getJson('/api/contacts?sort=name&direction=asc')->json('data'))->pluck('id')->all();
+        $this->assertSame([$a->id, $b->id, $c->id], $ids);
+    }
+
+    public function test_last_contact_filter_and_counts_that_ignore_it(): void
+    {
+        $this->actingAsTeamLead();
+        $make = function (?string $ago): Contact {
+            $c = Contact::factory()->create(['status' => 'active']);
+            $c->forceFill(['last_interaction_at' => $ago === null ? null : now()->sub($ago)])->save();
+
+            return $c;
+        };
+        $today = $make('2 hours');
+        $thisWeek = $make('3 days');
+        $tenDays = $make('10 days');
+        $quiet = $make('20 days');
+        $never = $make(null);
+
+        $this->assertListIds('/api/contacts?contacted=today', [$today->id]);
+        $this->assertListIds('/api/contacts?contacted=week', [$today->id, $thisWeek->id]);
+        $this->assertListIds('/api/contacts?contacted=quiet', [$quiet->id]);
+        $this->assertListIds('/api/contacts?contacted=never', [$never->id]);
+        $this->getJson('/api/contacts?contacted=yesterday')->assertStatus(422)->assertJsonValidationErrors('contacted');
+        // The status counts describe the scope, not the last-contact filter.
+        $this->getJson('/api/contacts/stats?contacted=today')->assertOk()->assertJsonPath('data.active', 5);
+        unset($tenDays);
     }
 
     public function test_a_cursor_cannot_be_reused_under_a_different_sort(): void

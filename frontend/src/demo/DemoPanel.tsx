@@ -1,80 +1,360 @@
-import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
 
-const ACCOUNTS = [
-  { role: 'Agent', name: 'Noa Cohen', email: 'agent@example.com' },
-  { role: 'Team lead', name: 'Tamar Levi', email: 'lead@example.com' },
+export const DEMO_GUIDE_EVENT = 'demo-guide:open'
+const DONE_KEY = 'ccc-tour-done'
+const DEMO_CUSTOMER = 583 // Orlo Rice: an agent's customer with a full history
+
+interface Step {
+  /** Where the step happens. */
+  route?: string
+  /** What to light up. Several selectors: the first one on screen wins (desktop, then phone). */
+  target?: string
+  title: string
+  body: string
+  /** Runs when the step opens: the tour does the clicking, the visitor watches. */
+  enter?: () => void | Promise<void>
+  /** Runs when the step is left. */
+  leave?: () => void
+  /** A button inside the card that performs the step's action. */
+  action?: { label: string; run: () => void | Promise<void> }
+}
+
+const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms))
+
+async function waitFor(selector: string, ms = 4000): Promise<HTMLElement | null> {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    const el = firstVisible(selector)
+    if (el) return el
+    await wait(80)
+  }
+  return null
+}
+
+function firstVisible(selector: string): HTMLElement | null {
+  for (const sel of selector.split('|')) {
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+      const r = el.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) return el
+    }
+  }
+  return null
+}
+
+function pressEscape() {
+  if (!document.querySelector('.status-menu')) return
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+}
+
+/** Set a React-controlled <select> the way a person would, so React sees the change. */
+function choose(select: HTMLSelectElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set?.call(select, value)
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+/** The edit conflict, played out: Noa edits, a colleague saves first, Noa saves. */
+async function playConflict() {
+  const edit = await waitFor('.identity-actions button[aria-pressed]')
+  if (edit && edit.getAttribute('aria-pressed') !== 'true') edit.click()
+  await waitFor('form label select')
+  const select = [...document.querySelectorAll<HTMLLabelElement>('form label')].find((l) => l.textContent?.trim().startsWith('Status'))?.querySelector('select') ?? null
+  if (select) {
+    const next = [...select.options].map((o) => o.value).find((v) => v !== select.value && v !== '') ?? 'active'
+    choose(select, next)
+  }
+  await wait(500)
+  simulateColleagueEdit(DEMO_CUSTOMER)
+  await wait(400)
+  const save = [...document.querySelectorAll<HTMLButtonElement>('form button[type="submit"]')].find((b) => /save/i.test(b.textContent ?? ''))
+  save?.click()
+  await waitFor('.conflict')
+}
+
+const STEPS: Step[] = [
+  {
+    route: '/contacts',
+    title: 'Welcome to the live demo',
+    body: 'You are Noa, an agent. Everything here is the real app: real screens, real rules. The data lives in your browser, so click anything. This tour drives the app for you; use Next, or the arrow keys.',
+  },
+  {
+    route: '/contacts',
+    target: '.status-strip',
+    title: 'Your queue at a glance',
+    body: 'Every customer you own, counted by status. Click a tile to see only those customers.',
+  },
+  {
+    route: '/contacts',
+    target: '.filters',
+    title: 'Find anyone, sort any way',
+    body: 'Search by name, email, phone or company (matches are highlighted). Filter by status or by last contact, and sort by last contact, status, name or date. Column headers sort too.',
+    enter: async () => {
+      const contacted = (await waitFor('select[aria-label="Filter by last contact"]')) as HTMLSelectElement | null
+      if (contacted) choose(contacted, 'quiet')
+    },
+    leave: () => {
+      const contacted = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by last contact"]')
+      if (contacted) choose(contacted, '')
+    },
+  },
+  {
+    route: '/contacts',
+    target: '.status-menu',
+    title: 'Change a status in one click',
+    body: 'Each status says what it means. The change saves at once, and the confirmation has Undo, in case of a slip.',
+    enter: async () => {
+      // Wait for the list to settle (the previous step changed a filter), then open the menu.
+      await wait(300)
+      await waitFor('.table-wrap:not([inert]):not(.is-refreshing)')
+      await wait(200)
+      const pill = await waitFor('.table tbody tr:first-child .status-trigger|.rows li:first-child .status-trigger')
+      if (!pill) return
+      // The menu closes on scroll, so bring the row into view first, then open it.
+      pill.scrollIntoView({ block: 'center' })
+      await wait(250)
+      pill.click()
+    },
+    leave: pressEscape,
+  },
+  {
+    route: '/contacts',
+    target: '.table tbody tr:first-child td:nth-last-child(2) .chip|.rows li:first-child .row-side .chip',
+    title: 'When did we last talk?',
+    body: 'Every date is a label. Hover one for the exact date and time. An amber outline means two weeks without contact: worth a follow-up.',
+  },
+  {
+    route: '/contacts',
+    target: '.jump|.menu-toggle',
+    title: 'Jump anywhere',
+    body: 'Press Ctrl+K (⌘K on a Mac) from any screen to open any customer by name, email or phone, or to run any action: new contact, filters, theme.',
+  },
+  {
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: '.identity',
+    title: 'Everything about the customer',
+    body: 'Status, owner and contact details in one card. Call and Email open your phone or mail app and get the log ready. The arrows at the top move to the previous or next customer (J and K).',
+  },
+  {
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: 'form[aria-label="Add interaction"]',
+    title: 'Log what happened',
+    body: 'Pick the type, write a line, press Ctrl+Enter. A retry after a network drop can never log the same call twice.',
+  },
+  {
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: 'section[aria-label="Interaction history"]',
+    title: 'The whole history, by day',
+    body: 'Newest first, grouped by day, with who logged each entry and when.',
+  },
+  {
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: '.identity',
+    title: 'Two people, one customer',
+    body: 'Watch: Noa changes the status while a colleague renames the company and saves first. Press Play.',
+    action: { label: 'Play', run: playConflict },
+  },
+  {
+    route: `/contacts/${DEMO_CUSTOMER}`,
+    target: '.conflict',
+    title: 'Nothing is lost',
+    body: 'The save is stopped instead of overwriting the colleague. The panel shows exactly what changed on each side; "Keep mine" merges both, then Save.',
+    enter: async () => {
+      if (!document.querySelector('.conflict')) await playConflict()
+    },
+  },
+  {
+    target: '.theme-switch|.menu-toggle',
+    title: 'Light or dark',
+    body: 'The app follows your system until you flip this switch.',
+  },
+  {
+    route: '/contacts',
+    title: 'That is the tour',
+    body: 'Sign out and sign in as Tamar, the team lead, to see the whole team, unassigned customers, reassigning and archiving. Press ? any time for the keyboard shortcuts.',
+  },
 ]
 
-export const DEMO_GUIDE_EVENT = 'demo-guide:open'
+interface Box {
+  top: number
+  left: number
+  width: number
+  height: number
+}
 
-/** Demo builds only: how to use the demo, and the one thing a single person cannot do alone. */
+/** Demo builds only: a guided tour that drives the real app, step by step. */
 export function DemoPanel() {
   const { pathname } = useLocation()
-  const [open, setOpen] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
-  const contactId = /^\/contacts\/(\d+)$/.exec(pathname)?.[1]
+  const navigate = useNavigate()
+  const [step, setStep] = useState<number | null>(null)
+  const [box, setBox] = useState<Box | null>(null)
+  const [busy, setBusy] = useState(false)
+  const signedIn = pathname !== '/login'
 
-  // Opened from the "Live demo guide" item in the sidebar (or the phone menu), so nothing floats over the work.
+  const start = useCallback(() => setStep(0), [])
   useEffect(() => {
-    const show = () => setOpen(true)
-    window.addEventListener(DEMO_GUIDE_EVENT, show)
-    return () => window.removeEventListener(DEMO_GUIDE_EVENT, show)
-  }, [])
+    window.addEventListener(DEMO_GUIDE_EVENT, start)
+    return () => window.removeEventListener(DEMO_GUIDE_EVENT, start)
+  }, [start])
 
-  if (pathname === '/login' || !open) return null
+  // The first visit after signing in starts the tour once.
+  useEffect(() => {
+    if (!signedIn) return
+    try {
+      if (localStorage.getItem(DONE_KEY)) return
+      localStorage.setItem(DONE_KEY, '1')
+    } catch {
+      return
+    }
+    const t = window.setTimeout(start, 600)
+    return () => window.clearTimeout(t)
+  }, [signedIn, start])
+
+  const current = step === null ? null : STEPS[step]
+
+  // Enter a step: go to its page, run its action, find its target.
+  useEffect(() => {
+    if (!current) return
+    let alive = true
+    void (async () => {
+      setBox(null)
+      if (current.route && window.location.pathname !== current.route) navigate(current.route)
+      if (current.enter) {
+        setBusy(true)
+        await current.enter()
+        if (alive) setBusy(false)
+      }
+      if (current.target) {
+        const el = await waitFor(current.target)
+        if (alive && el) {
+          const r = el.getBoundingClientRect()
+          if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+        }
+      }
+    })()
+    return () => {
+      alive = false
+      current.leave?.()
+    }
+  }, [current, navigate])
+
+  // Follow the target while the page moves.
+  useLayoutEffect(() => {
+    if (!current?.target) return
+    let frame = 0
+    const track = () => {
+      const el = firstVisible(current.target!)
+      if (el) {
+        const r = el.getBoundingClientRect()
+        setBox((b) => (b && b.top === r.top && b.left === r.left && b.width === r.width && b.height === r.height ? b : { top: r.top, left: r.left, width: r.width, height: r.height }))
+      }
+      frame = window.requestAnimationFrame(track)
+    }
+    frame = window.requestAnimationFrame(track)
+    return () => window.cancelAnimationFrame(frame)
+  }, [current])
+
+  const close = useCallback(() => setStep(null), [])
+  const next = useCallback(() => setStep((s) => (s === null ? null : s + 1 < STEPS.length ? s + 1 : null)), [])
+  const back = useCallback(() => setStep((s) => (s === null || s === 0 ? s : s - 1)), [])
+
+  useEffect(() => {
+    if (step === null) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.isTrusted) return // the tour's own key presses (closing a menu) must not move it
+      if (e.key === 'ArrowRight' && !busy) next()
+      else if (e.key === 'ArrowLeft' && !busy) back()
+      else if (e.key === 'Escape' && !document.querySelector('.status-menu')) close()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [step, busy, next, back, close])
+
+  if (!signedIn || step === null || !current) return null
+
+  const pad = 8
+  // The spotlight, clipped to the window (a long history can be taller than the screen).
+  const hole = current.target && box
+    ? (() => {
+        const top = Math.max(box.top - pad, 4)
+        const bottom = Math.min(box.top + box.height + pad, window.innerHeight - 4)
+        return { top, left: box.left - pad, width: box.width + pad * 2, height: Math.max(bottom - top, 0) }
+      })()
+    : null
+  // The card goes below the spotlight, else above it, else in the bottom corner; centred without one.
+  const cardW = Math.min(380, window.innerWidth - 24)
+  const cardH = 250
+  let cardStyle: React.CSSProperties = { width: cardW }
+  if (hole) {
+    const left = Math.min(Math.max(hole.left, 12), window.innerWidth - cardW - 12)
+    const below = hole.top + hole.height + 12
+    if (window.innerHeight - below >= cardH) cardStyle = { ...cardStyle, top: below, left }
+    else if (hole.top - 12 >= cardH) cardStyle = { ...cardStyle, bottom: window.innerHeight - hole.top + 12, left }
+    else cardStyle = { ...cardStyle, bottom: 16, right: 16 }
+  } else {
+    cardStyle = { ...cardStyle, top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }
+  }
 
   return (
-    <section className="demo-panel" aria-label="Demo guide">
-      <div className="row-between">
-        <strong>Live demo</strong>
-        <button type="button" className="demo-close" aria-label="Close demo guide" onClick={() => setOpen(false)}>
-          <Icon name="close" size={18} />
-        </button>
-      </div>
-      <p>These are the real screens. The API is answered inside your browser with the demo data, so nothing you do leaves this device.</p>
-      <div className="demo-accounts">
-        {ACCOUNTS.map((a) => (
-          <div key={a.email}>
-            <span className="demo-role">{a.role}</span>
-            <b>{a.name}</b>
-            <code>{a.email}</code>
-          </div>
-        ))}
-        <div>
-          <span className="demo-role">Password for both</span>
-          <code>password</code>
+    <div className="tour" aria-live="polite">
+      {hole ? <div className="tour-hole" style={hole} /> : <div className="tour-dim" />}
+      <section className="tour-card" style={cardStyle} role="dialog" aria-label="Demo tour">
+        <div className="tour-top">
+          <span className="tour-count">
+            Step {step + 1} of {STEPS.length}
+          </span>
+          <button type="button" className="demo-close" aria-label="Close the tour" onClick={close}>
+            <Icon name="close" size={16} />
+          </button>
         </div>
-      </div>
-      {contactId && (
-        <div className="stack-sm" style={{ gap: 8 }}>
-          <span className="small">To see two people edit one customer: click Edit, change the status, press the button below, then save.</span>
+        <div className="tour-progress" aria-hidden="true">
+          <span style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
+        </div>
+        <h2>{current.title}</h2>
+        <p>{current.body}</p>
+        {step === STEPS.length - 1 && (
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn-link small tour-reset"
             onClick={() => {
-              const company = simulateColleagueEdit(Number(contactId))
-              setNotice(company ? `A colleague just saved the company as "${company}". Now save your edit.` : 'This customer is not in the demo data.')
+              resetDemoData()
+              window.location.reload()
             }}
           >
-            <Icon name="users" />
-            Simulate a colleague saving first
+            Reset the demo data
           </button>
-          {notice && <span className="small demo-notice">{notice}</span>}
+        )}
+        <div className="tour-actions">
+          {step > 0 ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={back} disabled={busy}>
+              Back
+            </button>
+          ) : (
+            <span />
+          )}
+          {current.action ? (
+            <button
+              type="button"
+              className="btn btn-sm tour-primary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                await current.action!.run()
+                setBusy(false)
+                next()
+              }}
+            >
+              <Icon name="arrow" size={14} />
+              {busy ? 'Playing…' : current.action.label}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-sm tour-primary" onClick={step === STEPS.length - 1 ? close : next} disabled={busy}>
+              {step === 0 ? 'Start the tour' : step === STEPS.length - 1 ? 'Done' : 'Next'}
+            </button>
+          )}
         </div>
-      )}
-      <button
-        type="button"
-        className="btn-link small"
-        onClick={() => {
-          resetDemoData()
-          window.location.reload()
-        }}
-      >
-        Reset the demo data
-      </button>
-    </section>
+      </section>
+    </div>
   )
 }

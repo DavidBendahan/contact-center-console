@@ -1,33 +1,40 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ContactSort, SortDirection } from '../../api/types'
+import { CONTACT_STATUSES, type ContactedFilter, type ContactSort, type ContactStatus, type SortDirection } from '../../api/types'
 import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import { Icon } from '../../components/Icon'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery'
 import { selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
+import { STATUS_LABEL } from '../../lib/format'
 import {
   agentChanged,
   archivedToggled,
+  contactedChanged,
+  statusChanged,
   searchChanged,
   selectContactFilters,
   sortChanged,
 } from './contactFiltersSlice'
 
-const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string }[] = [
-  { value: 'last_interaction_at:desc', label: 'Most recent interaction' },
-  { value: 'last_interaction_at:asc', label: 'Least recently contacted' },
-  { value: 'created_at:desc', label: 'Newest first' },
-  { value: 'created_at:asc', label: 'Oldest first' },
+const SORT_OPTIONS: { value: `${ContactSort}:${SortDirection}`; label: string; short: string }[] = [
+  { value: 'last_interaction_at:desc', label: 'Last contact, most recent first', short: 'Recent' },
+  { value: 'last_interaction_at:asc', label: 'Last contact, longest ago first', short: 'Quiet first' },
+  { value: 'status:asc', label: 'Status, New to Resolved', short: 'Status' },
+  { value: 'status:desc', label: 'Status, Resolved to New', short: 'Status ↓' },
+  { value: 'name:asc', label: 'Name, A to Z', short: 'A to Z' },
+  { value: 'name:desc', label: 'Name, Z to A', short: 'Z to A' },
+  { value: 'created_at:desc', label: 'Customer since, newest first', short: 'Newest' },
+  { value: 'created_at:asc', label: 'Customer since, oldest first', short: 'Oldest' },
 ]
 
-/** On a phone the sort control is small, so it says the current order in a word or two. */
-const SHORT_SORT: Record<string, string> = {
-  'last_interaction_at:desc': 'Recent',
-  'last_interaction_at:asc': 'Quiet first',
-  'created_at:desc': 'Newest',
-  'created_at:asc': 'Oldest',
-}
+const CONTACTED_OPTIONS: { value: ContactedFilter | ''; label: string }[] = [
+  { value: '', label: 'Any time' },
+  { value: 'today', label: 'Today' },
+  { value: 'week', label: 'This week' },
+  { value: 'quiet', label: 'Quiet 2+ weeks' },
+  { value: 'never', label: 'Never contacted' },
+]
 
 /** Status is chosen with the tiles above the table (ContactsListPage). */
 export function ContactFilters() {
@@ -72,6 +79,8 @@ export function ContactFilters() {
       </label>
 
       {isTeamLead && (
+        <label className={filters.agentId !== '' ? 'tool is-set' : 'tool'}>
+        <span className="tool-label">Agent</span>
         <select
           aria-label="Assigned agent"
           value={String(filters.agentId)}
@@ -81,7 +90,7 @@ export function ContactFilters() {
             dispatch(agentChanged(v === '' || v === 'unassigned' ? v : Number(v)))
           }}
         >
-          <option value="">All agents</option>
+          <option value="">All</option>
           <option value="unassigned">Unassigned</option>
           {agents?.map((a) => (
             <option key={a.id} value={a.id}>
@@ -89,13 +98,37 @@ export function ContactFilters() {
             </option>
           ))}
         </select>
+        </label>
       )}
 
-      <label className={isPhone ? 'sort-icon' : 'sort-plain'} title="Sort order">
-        {isPhone && <Icon name="sort" size={18} />}
-        {isPhone && <span className="sort-label">{SHORT_SORT[`${filters.sort}:${filters.direction}`]}</span>}
+      <label className={filters.status ? 'tool is-set' : 'tool'} data-tip="Show only customers in one status">
+        <span className="tool-label">Status</span>
+        <select aria-label="Filter by status" value={filters.status} onChange={(e) => dispatch(statusChanged(e.target.value as ContactStatus | ''))}>
+          <option value="">All</option>
+          {CONTACT_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {STATUS_LABEL[st]}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className={filters.contacted ? 'tool is-set' : 'tool'} data-tip="Filter by when the customer was last contacted">
+        <span className="tool-label">Last contact</span>
+        <select aria-label="Filter by last contact" value={filters.contacted} onChange={(e) => dispatch(contactedChanged(e.target.value as ContactedFilter | ''))}>
+          {CONTACTED_OPTIONS.map((o) => (
+            <option key={o.value || 'any'} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="tool tool-sort" data-tip="Change the order of the list">
+        <Icon name="sort" size={15} />
+        <span className="tool-label">Sort</span>
         <select
-          aria-label="Sort"
+          aria-label="Sort by"
           value={`${filters.sort}:${filters.direction}`}
           onChange={(e) => {
             const [sort, direction] = e.target.value.split(':') as [ContactSort, SortDirection]
@@ -104,11 +137,26 @@ export function ContactFilters() {
         >
           {SORT_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
-              {o.label}
+              {isPhone ? o.short : o.label}
             </option>
           ))}
         </select>
       </label>
+
+      {(filters.status || filters.contacted || filters.search) && (
+        <button
+          type="button"
+          className="btn-link clear-filters"
+          onClick={() => {
+            dispatch(statusChanged(''))
+            dispatch(contactedChanged(''))
+            dispatch(searchChanged(''))
+          }}
+        >
+          <Icon name="close" size={14} />
+          Clear filters
+        </button>
+      )}
 
       {isTeamLead && agentsFailed && (
         <span className="field-error">

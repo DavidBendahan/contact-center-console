@@ -24,7 +24,7 @@ export function TooltipLayer() {
       timer = window.setTimeout(() => {
         const r = el.getBoundingClientRect()
         const below = r.top < 56
-        setTip({ text: el.dataset.tip ?? '', left: Math.min(Math.max(r.left + r.width / 2, 120), window.innerWidth - 120), top: below ? r.bottom + 8 : r.top - 8, below })
+        setTip({ text: el.dataset.tip ?? '', left: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), top: below ? r.bottom + 8 : r.top - 8, below })
       }, delay)
     }
     const over = (e: MouseEvent) => show(e.target, 350)

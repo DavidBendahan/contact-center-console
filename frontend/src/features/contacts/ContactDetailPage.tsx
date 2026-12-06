@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { toAppError } from '../../api/errors'
-import { useAppSelector } from '../../app/hooks'
+import { useAppDispatch, useAppSelector } from '../../app/hooks'
+import type { InteractionType } from '../../api/types'
+import { draftEdited, draftId } from '../interactions/interactionDraftsSlice'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { UnavailableState } from '../../components/UnavailableState'
@@ -101,6 +103,7 @@ function CustomerNav({ id }: { id: number }) {
 export function ContactDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
+  const dispatch = useAppDispatch()
   const isTeamLead = useAppSelector(selectIsTeamLead)
   const me = useAppSelector(selectCurrentUser)
   // currentData, not data: never show (and never act on) a previous contact's record while
@@ -149,6 +152,13 @@ export function ContactDetailPage() {
   }
 
   const archived = contact.archived_at !== null
+
+  // Calling or writing from here prepares the log: right type selected, cursor in the note.
+  function prepareLog(type: InteractionType) {
+    if (archived || !contact) return
+    dispatch(draftEdited({ id: draftId(me?.id, contact.id), type }))
+    window.setTimeout(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]')?.focus(), 0)
+  }
   const actionError = archiveState.error ?? restoreState.error
 
   return (
@@ -175,7 +185,13 @@ export function ContactDetailPage() {
               <Avatar name={contact.name} size="xl" kind="customer" />
               <div className="identity-title">
                 <h1>{contact.name}</h1>
-                {archived ? <StatusBadge status={contact.status} /> : <StatusMenu contact={contact} />}
+                {archived ? (
+                  <StatusBadge status={contact.status} />
+                ) : (
+                  // While the edit form is open it owns the status too; two editors of one field
+                  // would make the form report its own change as someone else's.
+                  <StatusMenu contact={contact} disabled={editing} disabledReason="Change the status in the form below, or close it first" />
+                )}
               </div>
             </div>
             <div className="identity-sub">
@@ -190,13 +206,13 @@ export function ContactDetailPage() {
             </div>
             <div className="identity-actions">
               {contact.phone && (
-                <a className="btn btn-secondary" href={`tel:${contact.phone}`} data-tip={`Call ${contact.phone}`}>
+                <a className="btn btn-secondary" href={`tel:${contact.phone}`} data-tip={`Call ${contact.phone}; the call is ready to log below`} onClick={() => prepareLog('phone')}>
                   <Icon name="phone" />
                   Call
                 </a>
               )}
               {contact.email && (
-                <a className="btn btn-secondary" href={`mailto:${contact.email}`} data-tip={`Write to ${contact.email}`}>
+                <a className="btn btn-secondary" href={`mailto:${contact.email}`} data-tip={`Write to ${contact.email}; the email is ready to log below`} onClick={() => prepareLog('email')}>
                   <Icon name="mail" />
                   Email
                 </a>

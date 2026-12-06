@@ -42,7 +42,10 @@ let current: ThemeChoice = stored()
 if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
   // "System" follows the operating system live.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    if (current === 'system') applyTheme('system')
+    if (current === 'system') {
+      applyTheme('system')
+      listeners.forEach((l) => l())
+    }
   })
 }
 
@@ -54,5 +57,19 @@ export function useTheme(): ThemeChoice {
     },
     () => current,
     () => 'system' as ThemeChoice,
+  )
+}
+
+const subscribe = (l: () => void) => {
+  listeners.add(l)
+  return () => listeners.delete(l)
+}
+
+/** Whether the page is dark right now (a "System" choice resolved against the OS). */
+export function useIsDark(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => document.documentElement.dataset.theme === 'dark',
+    () => false,
   )
 }

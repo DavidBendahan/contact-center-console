@@ -5,6 +5,7 @@ import { useAppDispatch, useAppSelector } from '../app/hooks'
 import { useLogoutMutation } from '../features/auth/authApi'
 import { selectCurrentUser } from '../features/auth/authSlice'
 import { agentChanged, selectContactFilters } from '../features/contacts/contactFiltersSlice'
+import { useContactStatsQuery } from '../features/contacts/contactsApi'
 import { forgetList } from '../lib/listMemory'
 import { MOD_KEY } from '../lib/platform'
 import { Avatar } from './Avatar'
@@ -57,6 +58,8 @@ export function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const isLead = user?.role === 'team_lead'
+  // Team lead: how many customers wait for an owner, beside "Unassigned".
+  const { data: unassigned } = useContactStatsQuery({ agent_id: 'unassigned' }, { skip: !isLead })
   // Every /contacts route (list, a customer, New contact) belongs to the list it came from, so a
   // sidebar item is always marked: the agent's list, or the lead's last list (All by default).
   const inContacts = pathname === '/contacts' || pathname.startsWith('/contacts/')
@@ -117,6 +120,11 @@ export function Layout() {
                 <button type="button" className={showingUnassigned ? 'navlink active' : 'navlink'} onClick={() => showAgentFilter('unassigned')}>
                   <Icon name="inbox" size={18} />
                   Unassigned
+                  {unassigned?.total ? (
+                    <span className="nav-count" aria-label={`${unassigned.total} waiting`}>
+                      {unassigned.total}
+                    </span>
+                  ) : null}
                 </button>
               </>
             ) : (
@@ -145,15 +153,15 @@ export function Layout() {
             <ThemeToggle />
             <button
               type="button"
-              className="navlink shortcuts-link"
+              className="icon-tool shortcuts-link"
+              aria-label="Keyboard shortcuts"
+              data-tip="Keyboard shortcuts (?)"
               onClick={() => {
                 setMenuOpen(false)
                 setShortcutsOpen(true)
               }}
             >
               <Icon name="keyboard" size={18} />
-              Keyboard shortcuts
-              <kbd className="nav-kbd">?</kbd>
             </button>
           </div>
 
@@ -168,7 +176,7 @@ export function Layout() {
               }}
             >
               <span className="demo-dot" aria-hidden="true" />
-              Live demo guide
+              Take the demo tour
             </button>
           )}
 

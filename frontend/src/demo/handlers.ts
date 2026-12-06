@@ -219,11 +219,20 @@ export const handlers = [
     if (rows instanceof Response) return rows
     const search = (p.get('search') ?? '').trim().toLowerCase()
     const status = p.get('status') ?? ''
-    const sort = p.get('sort') === 'created_at' ? 'created_at' : 'last_interaction_at'
+    const sortParam = p.get('sort')
+    const sort = sortParam === 'created_at' || sortParam === 'status' || sortParam === 'name' ? sortParam : 'last_interaction_at'
+    const contacted = p.get('contacted') ?? ''
+    const DAY = 86_400_000
+    const age = (r: Row) => (r.last_interaction_at === null ? null : Date.now() - new Date(r.last_interaction_at).getTime())
     const dir = p.get('direction') === 'asc' ? 1 : -1
     const perPage = Math.min(100, Number(p.get('per_page') ?? 25) || 25)
     const filtered = rows.filter((r) => {
       if (status && r.status !== status) return false
+      const a = age(r)
+      if (contacted === 'today' && (a === null || a > DAY)) return false
+      if (contacted === 'week' && (a === null || a > 7 * DAY)) return false
+      if (contacted === 'quiet' && (a === null || a <= 14 * DAY)) return false
+      if (contacted === 'never' && a !== null) return false
       if (!search) return true
       return (
         r.name.toLowerCase().includes(search) ||
@@ -233,9 +242,12 @@ export const handlers = [
       )
     })
     // Never-contacted rows sort last whichever way, as on the server.
+    // Status sorts in workflow order (new, active, pending, resolved), as on the server.
+    const RANK: Record<ContactStatus, number> = { new: 1, active: 2, pending: 3, resolved: 4 }
+    const key = (r: Row): string | number | null => (sort === 'status' ? RANK[r.status] : sort === 'name' ? r.name.toLowerCase() : r[sort])
     filtered.sort((a, b) => {
-      const av = a[sort]
-      const bv = b[sort]
+      const av = key(a)
+      const bv = key(b)
       if (av === bv) return (a.id - b.id) * dir
       if (av === null) return 1
       if (bv === null) return -1

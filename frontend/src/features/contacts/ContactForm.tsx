@@ -219,7 +219,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
       <fieldset disabled={saving} className="stack plain-fieldset">
         <label>
           Name *
-          <input value={values.name} onChange={(e) => set('name')(e.target.value)} required maxLength={255} aria-invalid={!!fieldError('name')} />
+          <input autoFocus value={values.name} onChange={(e) => set('name')(e.target.value)} required maxLength={255} aria-invalid={!!fieldError('name')} />
           {fieldError('name') && <span className="field-error">{fieldError('name')}</span>}
         </label>
         <div className="grid-2">

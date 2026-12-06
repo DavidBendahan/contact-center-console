@@ -17,13 +17,15 @@ const HINT: Record<ContactStatus, string> = {
 interface Props {
   contact: Pick<Contact, 'id' | 'name' | 'status' | 'version'>
   disabled?: boolean
+  /** Shown as a tooltip while disabled, so it is clear why the pill cannot be changed now. */
+  disabledReason?: string
 }
 
 /**
  * The status pill doubles as a menu: pick a new status and it is saved at once,
  * with the version the page loaded, so a colleague's newer save is never overwritten.
  */
-export function StatusMenu({ contact, disabled = false }: Props) {
+export function StatusMenu({ contact, disabled = false, disabledReason }: Props) {
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const [pending, setPending] = useState<ContactStatus | null>(null)
@@ -129,6 +131,7 @@ export function StatusMenu({ contact, disabled = false }: Props) {
 
   return (
     <>
+      <span className="status-wrap" data-tip={disabled && disabledReason ? disabledReason : undefined}>
       <button
         ref={button}
         type="button"
@@ -146,6 +149,7 @@ export function StatusMenu({ contact, disabled = false }: Props) {
         {STATUS_LABEL[shown]}
         {!disabled && <Icon name="chevron" size={12} className="status-chevron" />}
       </button>
+      </span>
       {open &&
         pos &&
         createPortal(

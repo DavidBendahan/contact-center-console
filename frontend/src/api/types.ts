@@ -62,7 +62,9 @@ export interface Envelope<T> {
   data: T
 }
 
-export type ContactSort = 'created_at' | 'last_interaction_at'
+export type ContactSort = 'created_at' | 'last_interaction_at' | 'status' | 'name'
+/** Last-contact filter: today, within a week, quiet for two weeks or more, never. */
+export type ContactedFilter = 'today' | 'week' | 'quiet' | 'never'
 export type SortDirection = 'asc' | 'desc'
 
 export interface ContactListParams {
@@ -72,6 +74,7 @@ export interface ContactListParams {
   sort: ContactSort
   direction: SortDirection
   archived?: boolean
+  contacted?: ContactedFilter
   cursor?: string | null
   per_page?: number
 }

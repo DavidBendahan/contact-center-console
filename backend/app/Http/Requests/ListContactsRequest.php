@@ -9,7 +9,13 @@ use Illuminate\Validation\Rule;
 
 class ListContactsRequest extends FormRequest
 {
-    public const SORTS = ['created_at', 'last_interaction_at'];
+    public const SORTS = ['created_at', 'last_interaction_at', 'status', 'name'];
+
+    /** The column each sort seeks on. "status" uses the workflow order, not the alphabet. */
+    private const SORT_COLUMNS = ['created_at' => 'created_at', 'last_interaction_at' => 'last_interaction_at', 'status' => 'status_rank', 'name' => 'name'];
+
+    /** Last-contact filter: today, within a week, quiet for two weeks or more, never. */
+    public const CONTACTED = ['today', 'week', 'quiet', 'never'];
 
     public function authorize(): bool
     {
@@ -33,10 +39,11 @@ class ListContactsRequest extends FormRequest
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'cursor' => ['nullable', 'string', 'max:500'],
             'archived' => ['nullable', 'boolean'],
+            'contacted' => ['nullable', Rule::in(self::CONTACTED)],
         ];
     }
 
-    /** @return array{search: string|null, status: string|null, agent_id: string|null, archived: bool} */
+    /** @return array{search: string|null, status: string|null, agent_id: string|null, archived: bool, contacted: string|null} */
     public function filters(): array
     {
         return [
@@ -44,12 +51,18 @@ class ListContactsRequest extends FormRequest
             'status' => $this->validated('status'),
             'agent_id' => $this->validated('agent_id') === null ? null : (string) $this->validated('agent_id'),
             'archived' => $this->boolean('archived'),
+            'contacted' => $this->validated('contacted'),
         ];
     }
 
     public function sort(): string
     {
         return $this->validated('sort') ?? 'last_interaction_at';
+    }
+
+    public function sortColumn(): string
+    {
+        return self::SORT_COLUMNS[$this->sort()];
     }
 
     /** @return 'asc'|'desc' */
