@@ -1,9 +1,13 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Navigate, useNavigate } from 'react-router-dom'
+import type { Contact } from '../../api/types'
 import { toAppError } from '../../api/errors'
 import { useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Spinner } from '../../components/Spinner'
+import { FormDialog } from '../../components/FormDialog'
+import { toast } from '../../lib/toast'
+import { NEW_CONTACT_EVENT, openNewContact } from '../../lib/newContact'
 import { selectIsTeamLead } from '../auth/authSlice'
 import { useListAgentsQuery } from '../agents/agentsApi'
 import { ContactForm, type FormValues } from './ContactForm'
@@ -11,8 +15,8 @@ import { useCreateContactMutation } from './contactsApi'
 
 type Owner = { kind: 'unchosen' } | { kind: 'unassigned' } | { kind: 'agent'; id: number }
 
-export function NewContactPage() {
-  const navigate = useNavigate()
+/** The new-contact form, shown in a dialog over the list (NewContactDialog). */
+export function NewContactForm({ onCreated, onCancel }: { onCreated: (created: Contact) => void; onCancel: () => void }) {
   const isTeamLead = useAppSelector(selectIsTeamLead)
   const agents = useListAgentsQuery(undefined, { skip: !isTeamLead })
   const [createContact] = useCreateContactMutation()
@@ -23,10 +27,8 @@ export function NewContactPage() {
   const ownerReady = !isTeamLead || owner.kind !== 'unchosen'
 
   return (
-    <div className="stack narrow">
+    <div className="stack">
       <div className="page-head-text">
-        <span className="eyebrow">Contacts</span>
-        <h1>New contact</h1>
         <p className="page-sub">{isTeamLead ? 'Choose who will own this customer, then fill in the details.' : 'New contacts you create are assigned to you.'}</p>
       </div>
 
@@ -59,12 +61,13 @@ export function NewContactPage() {
 
       {ownerReady ? (
         <ContactForm
+          bare
           submitLabel="Create contact"
-          onCancel={() => navigate('/contacts')}
+          onCancel={onCancel}
           onSubmit={async (values) => {
             const assignment = isTeamLead ? { assigned_agent_id: owner.kind === 'agent' ? owner.id : null } : {}
             const created = await createContact({ ...(values as FormValues), ...assignment }).unwrap()
-            navigate(`/contacts/${created.id}`, { replace: true })
+            onCreated(created)
           }}
         />
       ) : (
@@ -72,4 +75,48 @@ export function NewContactPage() {
       )}
     </div>
   )
+}
+
+
+/**
+ * New contact in a dialog over whatever is on screen: Esc, Cancel or a click outside closes
+ * it and you are exactly where you were. After saving, a toast offers to open the customer.
+ */
+export function NewContactDialog() {
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  // A fresh form every time it opens.
+  const [round, setRound] = useState(0)
+
+  useEffect(() => {
+    const show = () => {
+      setRound((r) => r + 1)
+      setOpen(true)
+    }
+    window.addEventListener(NEW_CONTACT_EVENT, show)
+    return () => window.removeEventListener(NEW_CONTACT_EVENT, show)
+  }, [])
+
+  const close = () => setOpen(false)
+  return (
+    <FormDialog open={open} onClose={close} title="New contact">
+      <NewContactForm
+        key={round}
+        onCancel={close}
+        onCreated={(created) => {
+          close()
+          toast({ title: `${created.name} added`, body: 'Saved to your contacts.', action: { label: 'Open', onClick: () => navigate(`/contacts/${created.id}`) }, duration: 8000 })
+        }}
+      />
+    </FormDialog>
+  )
+}
+
+/** The old /contacts/new address still works: it opens the dialog over the list. */
+export function NewContactPage() {
+  useEffect(() => {
+    const t = window.setTimeout(openNewContact, 0)
+    return () => window.clearTimeout(t)
+  }, [])
+  return <Navigate to="/contacts" replace />
 }

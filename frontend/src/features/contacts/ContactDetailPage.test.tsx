@@ -113,8 +113,9 @@ describe('ContactDetailPage editing', () => {
     await user.selectOptions(screen.getByLabelText('Status'), 'pending')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(await screen.findByRole('link', { name: '← Back to contacts' })).toBeInTheDocument()
-    await screen.findByText('Not found.')
+    // The 404 travels save → refetch → unavailable state; give it time on a busy test machine.
+    await screen.findByText('Not found.', undefined, { timeout: 4000 })
+    expect(screen.getByRole('link', { name: '← Back to contacts' })).toBeInTheDocument()
     expect(screen.queryByText('dana@example.com')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
   })

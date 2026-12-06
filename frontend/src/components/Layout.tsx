@@ -10,6 +10,7 @@ import { forgetList } from '../lib/listMemory'
 import { MOD_KEY } from '../lib/platform'
 import { Avatar } from './Avatar'
 import { CommandPalette } from './CommandPalette'
+import { NewContactDialog } from '../features/contacts/NewContactPage'
 import { ErrorBanner } from './ErrorBanner'
 import { Icon } from './Icon'
 import { ShortcutsDialog } from './ShortcutsDialog'
@@ -209,6 +210,7 @@ export function Layout() {
         <Outlet />
       </main>
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <NewContactDialog />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} onShortcuts={openShortcuts} />
       <Toaster />
       <TooltipLayer />

@@ -11,9 +11,11 @@ import { StatusMenu } from '../../components/StatusMenu'
 import { STATUS_LABEL } from '../../lib/format'
 import { clearOpened, peekOpened, rememberList, rememberOpened } from '../../lib/listMemory'
 import { useNow } from '../../lib/useNow'
+import { useTitle } from '../../lib/useTitle'
 import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { ContactFilters } from './ContactFilters'
+import { openNewContact } from '../../lib/newContact'
 import { selectRevokedIds } from './contactAccessSlice'
 import {
   filtersRefreshed,
@@ -206,7 +208,7 @@ export function ContactsListPage() {
         document.getElementById('contact-search')?.focus()
       } else if (e.key === 'n' || e.key === 'N') {
         e.preventDefault()
-        navigate('/contacts/new')
+        openNewContact()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -217,6 +219,12 @@ export function ContactsListPage() {
   const now = useNow()
   const title = isTeamLead ? (unassignedView ? 'Unassigned contacts' : filters.archived ? 'Archived contacts' : 'All contacts') : 'My contacts'
   const total = counts?.total
+  useTitle(title)
+  // "Showing 26–50 of 125" when the count of this view is known (status counts ignore search
+  // and the last-contact filter, so then only the page number is shown).
+  const viewTotal = filters.search || filters.contacted ? undefined : filters.status ? counts?.[filters.status] : total
+  const firstRow = (pageNumber - 1) * 25 + 1
+  const shown = contacts.length === 0 ? 'No customers' : viewTotal !== undefined ? `Showing ${firstRow}–${firstRow + contacts.length - 1} of ${viewTotal}` : `Page ${pageNumber}`
   const of = filters.status !== '' && counts ? `${counts[filters.status] ?? 0} ${STATUS_LABEL[filters.status].toLowerCase()} of ${total}` : null
   const subtitle = isTeamLead
     ? unassignedView
@@ -283,11 +291,11 @@ export function ContactsListPage() {
             <Icon name="refresh" />
             Refresh
           </button>
-          <Link className="btn" to="/contacts/new" title="New contact (N)">
+          <button type="button" className="btn" onClick={openNewContact} data-tip="New contact (N)">
             <Icon name="plus" />
             New contact
             <kbd className="btn-kbd" aria-hidden="true">N</kbd>
-          </Link>
+          </button>
         </div>
       </div>
 
@@ -474,7 +482,7 @@ export function ContactsListPage() {
         )}
 
         <nav className="pager" aria-label="Pagination">
-          <span className="muted small">Page {pageNumber} · 25 per page</span>
+          <span className="muted small tabular">{shown}</span>
           <div className="pager-buttons">
             <button type="button" className="btn btn-secondary" disabled={pageNumber <= 1 || isFetching} onClick={() => dispatch(previousPage())}>
               Previous

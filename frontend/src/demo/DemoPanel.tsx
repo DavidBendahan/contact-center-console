@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
@@ -163,6 +164,8 @@ const STEPS: Step[] = [
     enter: async () => {
       if (!document.querySelector('.conflict')) await playConflict()
     },
+    // Close the edit dialog again, so the rest of the tour is not behind it.
+    leave: () => document.querySelector<HTMLButtonElement>('dialog[open] .dialog-x')?.click(),
   },
   {
     target: '.theme-switch|.menu-toggle',
@@ -190,6 +193,20 @@ export function DemoPanel() {
   const [step, setStep] = useState<number | null>(null)
   const [box, setBox] = useState<Box | null>(null)
   const [busy, setBusy] = useState(false)
+  // A modal dialog (the edit form) sits above the page; the tour card then goes inside it so
+  // it stays visible and clickable.
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (step === null) return
+    let frame = 0
+    const watch = () => {
+      const open = document.querySelector<HTMLElement>('dialog[open]')
+      setHost((h) => (h === open ? h : open))
+      frame = window.requestAnimationFrame(watch)
+    }
+    frame = window.requestAnimationFrame(watch)
+    return () => window.cancelAnimationFrame(frame)
+  }, [step])
   const signedIn = pathname !== '/login'
 
   const start = useCallback(() => setStep(0), [])
@@ -212,6 +229,7 @@ export function DemoPanel() {
   }, [signedIn, start])
 
   const current = step === null ? null : STEPS[step]
+  const closing = useRef(false)
 
   // Enter a step: go to its page, run its action, find its target.
   useEffect(() => {
@@ -235,7 +253,9 @@ export function DemoPanel() {
     })()
     return () => {
       alive = false
-      current.leave?.()
+      // Closing the tour leaves the screen as it is (the visitor may want to look around).
+      if (!closing.current) current.leave?.()
+      closing.current = false
     }
   }, [current, navigate])
 
@@ -255,7 +275,10 @@ export function DemoPanel() {
     return () => window.cancelAnimationFrame(frame)
   }, [current])
 
-  const close = useCallback(() => setStep(null), [])
+  const close = useCallback(() => {
+    closing.current = true
+    setStep(null)
+  }, [])
   const next = useCallback(() => setStep((s) => (s === null ? null : s + 1 < STEPS.length ? s + 1 : null)), [])
   const back = useCallback(() => setStep((s) => (s === null || s === 0 ? s : s - 1)), [])
 
@@ -296,7 +319,7 @@ export function DemoPanel() {
     cardStyle = { ...cardStyle, top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }
   }
 
-  return (
+  return createPortal(
     <div className="tour" aria-live="polite">
       {hole ? <div className="tour-hole" style={hole} /> : <div className="tour-dim" />}
       <section className="tour-card" style={cardStyle} role="dialog" aria-label="Demo tour">
@@ -355,6 +378,7 @@ export function DemoPanel() {
           )}
         </div>
       </section>
-    </div>
+    </div>,
+    host ?? document.body,
   )
 }

@@ -821,3 +821,15 @@ mark.hit { background: #ffe9b0; color: inherit; border-radius: 3px; padding: 0 1
 .tour-reset { color: #e2c17e; align-self: flex-start; }
 .tour :focus-visible { outline-color: #e2c17e; }
 @media (prefers-reduced-motion: reduce) { .tour-hole, .tour-card { transition: none; animation: none; } }
+
+/* Forms in a dialog (New contact) */
+.dialog.form-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 48px); overflow-y: auto; padding: 24px; position: relative; animation: dialog-in 0.16s ease-out; }
+.dialog.form-dialog::backdrop, .dialog.palette::backdrop { background: rgba(11, 16, 32, 0.45); backdrop-filter: blur(2px); }
+.dialog.form-dialog h2 { margin: 0 0 4px; }
+.dialog.form-dialog .card { box-shadow: none; border: 0; padding: 0; }
+.dialog-x { position: absolute; top: 16px; right: 16px; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.dialog-x:hover { background: var(--track); color: var(--ink); }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dialog.form-dialog { animation: none; } }
+.form-dialog-title { margin: 0 40px 4px 0; font-size: 20px; line-height: 26px; }
+.dialog.form-dialog .conflict { margin-bottom: 4px; }

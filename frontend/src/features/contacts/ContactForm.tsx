@@ -51,6 +51,8 @@ interface Props {
   /** Create receives every field; edit receives only the fields the agent changed. */
   onSubmit: (values: Partial<FormValues>, version: number | undefined) => Promise<unknown>
   onCancel: () => void
+  /** Inside a dialog: no card, no heading (the dialog has its own). */
+  bare?: boolean
 }
 
 /**
@@ -65,7 +67,7 @@ interface Props {
  *    which of those their own save would overwrite, and decides. Nothing is overwritten
  *    without a person choosing it.
  */
-export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props) {
+export function ContactForm({ contact, submitLabel, onSubmit, onCancel, bare = false }: Props) {
   const isEdit = contact !== undefined
   const [baseline, setBaseline] = useState<FormValues>(() => valuesOf(contact))
   const [values, setValues] = useState<FormValues>(() => valuesOf(contact))
@@ -139,8 +141,8 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
   const fieldError = (key: string) => error?.fieldErrors[key]?.[0]
 
   return (
-    <form className="card stack" onSubmit={save} noValidate aria-busy={saving}>
-      <h2>{contact ? 'Edit contact' : 'Contact details'}</h2>
+    <form className={bare ? 'stack' : 'card stack'} onSubmit={save} noValidate aria-busy={saving} aria-label={contact ? 'Edit contact' : 'Contact details'}>
+      {!bare && <h2>{contact ? 'Edit contact' : 'Contact details'}</h2>}
 
       {conflict && theirs && (
         <div className="conflict" role="alert">

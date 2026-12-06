@@ -5,6 +5,7 @@ import { useAppDispatch, useAppSelector } from '../app/hooks'
 import { selectCurrentUser, selectIsTeamLead } from '../features/auth/authSlice'
 import { agentChanged, sortChanged, statusChanged } from '../features/contacts/contactFiltersSlice'
 import { useListContactsQuery } from '../features/contacts/contactsApi'
+import { openNewContact } from '../lib/newContact'
 import { STATUS_LABEL } from '../lib/format'
 import { recentCustomers, rememberOpened, type ListEntry } from '../lib/listMemory'
 import { MOD_KEY } from '../lib/platform'
@@ -82,7 +83,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
 
   const actions: Item[] = useMemo(
     () => [
-      { key: 'new', group: 'Actions', label: 'New contact', hint: 'N', icon: 'plus', run: () => navigate('/contacts/new') },
+      { key: 'new', group: 'Actions', label: 'New contact', hint: 'N', icon: 'plus', run: openNewContact },
       ...CONTACT_STATUSES.map(
         (s): Item => ({ key: `status-${s}`, group: 'Actions', label: `Show ${STATUS_LABEL[s].toLowerCase()} customers`, dot: s, run: () => showList(() => dispatch(statusChanged(s))) }),
       ),

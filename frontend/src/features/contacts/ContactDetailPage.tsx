@@ -5,6 +5,7 @@ import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import type { InteractionType } from '../../api/types'
 import { draftEdited, draftId } from '../interactions/interactionDraftsSlice'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { FormDialog } from '../../components/FormDialog'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { UnavailableState } from '../../components/UnavailableState'
 import { TimelineSkeleton } from '../../components/TimelineSkeleton'
@@ -17,6 +18,7 @@ import { Icon } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
 import { forgetRecent, neighbours, rememberOpened, rememberRecent } from '../../lib/listMemory'
 import { useNow } from '../../lib/useNow'
+import { useTitle } from '../../lib/useTitle'
 import { selectCurrentUser, selectIsTeamLead } from '../auth/authSlice'
 import { AddInteractionForm } from '../interactions/AddInteractionForm'
 import { InteractionTimeline } from '../interactions/InteractionTimeline'
@@ -135,6 +137,7 @@ export function ContactDetailPage() {
   const recentEntry = contact && !revoked ? { id: contact.id, name: contact.name, company: contact.company } : null
   const recentKey = recentEntry ? `${recentEntry.id}|${recentEntry.name}|${recentEntry.company}` : ''
   const meId = me?.id
+  useTitle(contact && !revoked ? contact.name : 'Customer')
   const gone = revoked || accessDenied
   useEffect(() => {
     if (meId === undefined) return
@@ -190,7 +193,7 @@ export function ContactDetailPage() {
                 ) : (
                   // While the edit form is open it owns the status too; two editors of one field
                   // would make the form report its own change as someone else's.
-                  <StatusMenu contact={contact} disabled={editing} disabledReason="Change the status in the form below, or close it first" />
+                  <StatusMenu contact={contact} disabled={editing} disabledReason="Finish or close the edit form first" />
                 )}
               </div>
             </div>
@@ -293,17 +296,19 @@ export function ContactDetailPage() {
         </aside>
 
         <div className="activity">
-          {editing && (
+          <FormDialog open={editing} onClose={() => setEditing(false)} title={`Edit ${contact.name}`}>
             <ContactForm
               contact={contact}
+              bare
               submitLabel="Save changes"
               onCancel={() => setEditing(false)}
               onSubmit={async (values, version) => {
                 await updateContact({ id: contact.id, ...values, version: version ?? contact.version }).unwrap()
                 setEditing(false)
+                toast({ title: 'Changes saved' })
               }}
             />
-          )}
+          </FormDialog>
           <AddInteractionForm contactId={contact.id} disabled={archived} onSaved={() => setTimelineKey((k) => k + 1)} />
           <section className="card">
             <InteractionTimeline key={timelineKey} contactId={contact.id} highlightNewest={timelineKey > 0} />

@@ -61,6 +61,28 @@ describe('Command palette', () => {
   })
 })
 
+describe('New contact', () => {
+  it('opens as a dialog over the current page and Cancel closes it', async () => {
+    const user = userEvent.setup()
+    renderWithApp(
+      <>
+        <Layout />
+        <Where />
+      </>,
+      { route: '/contacts' },
+    )
+    await user.keyboard('{Control>}k{/Control}')
+    await user.type(await screen.findByRole('combobox'), 'new contact')
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByRole('heading', { name: 'New contact' })).toBeInTheDocument()
+    expect(screen.getByLabelText(/Name/)).toBeInTheDocument()
+    expect(screen.getByTestId('where').textContent).toBe('/contacts') // no page change
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('heading', { name: 'New contact' })).not.toBeInTheDocument()
+  })
+})
+
 function Where() {
   return <output data-testid="where">{useLocation().pathname}</output>
 }
