@@ -22,9 +22,9 @@
  * are relative to the moment it ran.
  */
 
+use App\Http\Requests\ListContactsRequest;
 use App\Models\Contact;
 use App\Models\User;
-use App\Http\Requests\ListContactsRequest;
 use App\Services\ContactListQuery;
 use App\Services\ContactStats;
 use App\Support\KeysetCursor;

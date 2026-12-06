@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ContactStatus;
 use App\Models\Contact;
 use App\Models\Interaction;
 use App\Models\User;
@@ -125,7 +126,7 @@ class ContactListTest extends TestCase
     public function test_every_status_has_its_own_rank(): void
     {
         $ranks = [];
-        foreach (\App\Enums\ContactStatus::cases() as $status) {
+        foreach (ContactStatus::cases() as $status) {
             $contact = Contact::factory()->create(['status' => $status]);
             $ranks[$status->value] = (int) DB::table('contacts')->where('id', $contact->id)->value('status_rank');
         }
