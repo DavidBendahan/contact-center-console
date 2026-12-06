@@ -3,6 +3,7 @@ import { toAppError, type AppError } from '../../api/errors'
 import { CONTACT_STATUSES, type Contact, type ContactInput, type ContactStatus } from '../../api/types'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon } from '../../components/Icon'
+import { StatusBadge } from '../../components/StatusBadge'
 import { STATUS_LABEL } from '../../lib/format'
 
 export type FormValues = Pick<ContactInput, 'name' | 'email' | 'phone' | 'company' | 'status'>
@@ -162,9 +163,13 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
                   <span className="diff-change">
                     <span className="diff-old">{show(baseline, key)}</span>
                     <Icon name="arrow" size={14} className="diff-arrow" />
-                    <span className="diff-new">
-                      <mark>{show(theirs, key)}</mark>
-                    </span>
+                    {key === 'status' ? (
+                      <StatusBadge status={normalise(theirs).status} />
+                    ) : (
+                      <span className="diff-new">
+                        <mark>{show(theirs, key)}</mark>
+                      </span>
+                    )}
                   </span>
                 </div>
               ))
@@ -185,7 +190,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
                   <span className="diff-change">
                     <span className="diff-old">{show(baseline, key)}</span>
                     <Icon name="arrow" size={14} className="diff-arrow" />
-                    <span className="diff-new">{show(values, key)}</span>
+                    {key === 'status' ? <StatusBadge status={normalise(values).status} /> : <span className="diff-new">{show(values, key)}</span>}
                   </span>
                 </div>
               ))}
@@ -193,7 +198,7 @@ export function ContactForm({ contact, submitLabel, onSubmit, onCancel }: Props)
           )}
 
           <p className="conflict-help">
-            Keep mine applies only your changes on top of theirs. Use theirs drops your changes. Then save again.
+            Keep mine applies only your changes on top of theirs; then save again. Use theirs drops your changes.
           </p>
           <div className="row">
             <button type="button" className="btn" onClick={keepMine}>

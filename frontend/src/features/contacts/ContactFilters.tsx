@@ -83,20 +83,23 @@ export function ContactFilters() {
         </select>
       )}
 
-      <select
-        aria-label="Sort"
-        value={`${filters.sort}:${filters.direction}`}
-        onChange={(e) => {
-          const [sort, direction] = e.target.value.split(':') as [ContactSort, SortDirection]
-          dispatch(sortChanged({ sort, direction }))
-        }}
-      >
-        {SORT_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <label className={isPhone ? 'sort-icon' : 'sort-plain'} title="Sort">
+        {isPhone && <Icon name="sort" size={18} />}
+        <select
+          aria-label="Sort"
+          value={`${filters.sort}:${filters.direction}`}
+          onChange={(e) => {
+            const [sort, direction] = e.target.value.split(':') as [ContactSort, SortDirection]
+            dispatch(sortChanged({ sort, direction }))
+          }}
+        >
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
 
       {isTeamLead && agentsFailed && (
         <span className="field-error">

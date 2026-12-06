@@ -26,6 +26,7 @@ const PATHS = {
   close: 'M18 6 6 18M6 6l12 12',
   arrow: 'M5 12h14M13 5l7 7-7 7',
   chevron: 'm6 9 6 6 6-6',
+  sort: 'm21 16-4 4-4-4M17 20V4M3 8l4-4 4 4M7 4v16',
 } as const
 
 export type IconName = keyof typeof PATHS

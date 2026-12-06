@@ -4,7 +4,8 @@ import { toAppError } from '../../api/errors'
 import { useAppSelector } from '../../app/hooks'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ErrorBanner } from '../../components/ErrorBanner'
-import { Spinner } from '../../components/Spinner'
+import { UnavailableState } from '../../components/UnavailableState'
+import { TimelineSkeleton } from '../../components/TimelineSkeleton'
 import { StatusBadge } from '../../components/StatusBadge'
 import { Avatar } from '../../components/Avatar'
 import { Icon } from '../../components/Icon'
@@ -46,21 +47,11 @@ export function ContactDetailPage() {
   const accessDenied = loadError !== null && [401, 403, 404].includes(loadError.status as number)
 
   if (revoked) {
-    return (
-      <div className="stack">
-        <Link to="/contacts" className="back-link">← Back to contacts</Link>
-        <ErrorBanner error={loadError?.status === 404 ? loadError : toAppError({ status: 404, data: { message: 'This contact is no longer available to you.', code: 'not_found' } })} />
-      </div>
-    )
+    return <UnavailableState error={loadError?.status === 404 ? loadError : toAppError({ status: 404, data: { message: 'This contact is no longer available to you.', code: 'not_found' } })} />
   }
-  if (isLoading || (isFetching && !contact)) return <Spinner label="Loading contact…" />
+  if (isLoading || (isFetching && !contact)) return <DetailSkeleton />
   if (accessDenied || !contact) {
-    return (
-      <div className="stack">
-        <Link to="/contacts" className="back-link">← Back to contacts</Link>
-        <ErrorBanner error={loadError ?? toAppError(undefined)} onRetry={accessDenied ? undefined : refetch} />
-      </div>
-    )
+    return <UnavailableState error={loadError ?? toAppError(undefined)} onRetry={accessDenied ? undefined : refetch} />
   }
 
   const archived = contact.archived_at !== null
@@ -93,15 +84,16 @@ export function ContactDetailPage() {
                 <StatusBadge status={contact.status} />
               </div>
             </div>
-            <span className="identity-sub">
+            <div className="identity-sub">
               <span>{contact.company ?? 'No company'}</span>
-              {' · '}
-              {contact.assigned_agent
-                ? contact.assigned_agent.id === me?.id
-                  ? 'Assigned to you'
-                  : `Assigned to ${contact.assigned_agent.name}`
-                : 'Unassigned'}
-            </span>
+              <span>
+                {contact.assigned_agent
+                  ? contact.assigned_agent.id === me?.id
+                    ? 'Assigned to you'
+                    : `Assigned to ${contact.assigned_agent.name}`
+                  : 'Unassigned'}
+              </span>
+            </div>
             <div className="identity-actions">
               {contact.phone && (
                 <a className="btn btn-secondary" href={`tel:${contact.phone}`}>
@@ -115,8 +107,8 @@ export function ContactDetailPage() {
                   Email
                 </a>
               )}
-              {!archived && !editing && (
-                <button type="button" className="btn btn-secondary" onClick={() => setEditing(true)}>
+              {!archived && (
+                <button type="button" className="btn btn-secondary" aria-pressed={editing} onClick={() => setEditing((e) => !e)}>
                   <Icon name="edit" />
                   Edit
                 </button>
@@ -155,7 +147,7 @@ export function ContactDetailPage() {
                   {restoreState.isLoading ? 'Restoring…' : 'Restore contact'}
                 </button>
               ) : (
-                <button type="button" className="btn btn-danger" onClick={() => setConfirmArchive(true)}>
+                <button type="button" className="btn btn-secondary btn-danger-hover" onClick={() => setConfirmArchive(true)}>
                   <Icon name="archive" />
                   Archive contact
                 </button>
@@ -201,6 +193,36 @@ export function ContactDetailPage() {
           }
         }}
       />
+    </div>
+  )
+}
+
+/** The customer page's shape while it loads: the context card and four history rows. */
+function DetailSkeleton() {
+  return (
+    <div className="workspace" aria-busy="true" aria-label="Loading contact…">
+      <div className="context">
+        <div className="card identity">
+          <div className="identity-head">
+            <span className="sk" style={{ width: 56, height: 56, borderRadius: 12 }} />
+            <span className="stack-sm" style={{ flex: 1, gap: 10 }}>
+              <span className="sk" style={{ width: '70%', height: 14 }} />
+              <span className="sk" style={{ width: '40%' }} />
+            </span>
+          </div>
+          {[0, 1, 2, 3].map((i) => (
+            <span key={i} className="stack-sm" style={{ gap: 6 }}>
+              <span className="sk" style={{ width: '25%', height: 8 }} />
+              <span className="sk" style={{ width: `${70 - i * 8}%` }} />
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="activity">
+        <div className="card stack-sm">
+          <TimelineSkeleton />
+        </div>
+      </div>
     </div>
   )
 }

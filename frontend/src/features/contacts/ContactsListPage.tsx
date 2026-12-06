@@ -130,7 +130,7 @@ export function ContactsListPage() {
     <div className="stack">
       <div className="page-head">
         <div className="page-head-text">
-          <span className="eyebrow">{isTeamLead ? 'Team overview' : today.format(now)}</span>
+          <span className="eyebrow">{today.format(now)}</span>
           <h1>{title}</h1>
           <p className="page-sub">{subtitle}</p>
         </div>
@@ -152,6 +152,7 @@ export function ContactsListPage() {
           <Link className="btn" to="/contacts/new" title="New contact (N)">
             <Icon name="plus" />
             New contact
+            <kbd className="btn-kbd" aria-hidden="true">N</kbd>
           </Link>
         </div>
       </div>

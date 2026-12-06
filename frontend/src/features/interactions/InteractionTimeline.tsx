@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { toAppError } from '../../api/errors'
 import { ErrorBanner } from '../../components/ErrorBanner'
-import { Spinner } from '../../components/Spinner'
+import { TimelineSkeleton } from '../../components/TimelineSkeleton'
 import { Icon, type IconName } from '../../components/Icon'
 import { formatDateTime } from '../../lib/format'
 import { useListInteractionsQuery } from './interactionsApi'
@@ -67,7 +67,12 @@ function TimelinePage({ contactId, cursor, isLast, expectedNext, onLoadOlder, on
   // Lost access (reassigned, archived, signed out): hide the history, do not keep showing it.
   const accessDenied = appError !== null && [401, 403, 404].includes(appError.status as number)
 
-  if (isLoading) return <li><Spinner label="Loading interactions…" /></li>
+  if (isLoading)
+    return (
+      <li aria-busy="true" aria-label="Loading interactions…">
+        <TimelineSkeleton />
+      </li>
+    )
   if (accessDenied) {
     return (
       <li>

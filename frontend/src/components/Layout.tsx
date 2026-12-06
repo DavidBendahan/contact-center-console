@@ -95,6 +95,21 @@ export function Layout() {
             )}
           </nav>
 
+          {import.meta.env.VITE_DEMO === '1' && (
+            <button
+              type="button"
+              className="navlink demo-guide"
+              onClick={() => {
+                setMenuOpen(false)
+                // Same name as DEMO_GUIDE_EVENT in demo/DemoPanel.tsx; kept literal so the demo code stays out of real builds.
+                window.dispatchEvent(new Event('demo-guide:open'))
+              }}
+            >
+              <span className="demo-dot" aria-hidden="true" />
+              Live demo guide
+            </button>
+          )}
+
           {user && (
             <div className="userchip">
               <Avatar name={user.name} size="lg" />

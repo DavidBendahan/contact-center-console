@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Icon } from '../components/Icon'
 import { resetDemoData, simulateColleagueEdit } from './handlers'
@@ -8,6 +8,8 @@ const ACCOUNTS = [
   { role: 'Team lead', name: 'Tamar Levi', email: 'lead@example.com' },
 ]
 
+export const DEMO_GUIDE_EVENT = 'demo-guide:open'
+
 /** Demo builds only: how to use the demo, and the one thing a single person cannot do alone. */
 export function DemoPanel() {
   const { pathname } = useLocation()
@@ -15,23 +17,21 @@ export function DemoPanel() {
   const [notice, setNotice] = useState<string | null>(null)
   const contactId = /^\/contacts\/(\d+)$/.exec(pathname)?.[1]
 
-  if (pathname === '/login') return null
-  if (!open) {
-    return (
-      <button type="button" className="demo-pill" onClick={() => setOpen(true)} aria-label="Live demo guide">
-        <span className="demo-dot" aria-hidden="true" />
-        <span className="demo-pill-long">Live demo guide</span>
-        <span className="demo-pill-short" aria-hidden="true">Demo</span>
-      </button>
-    )
-  }
+  // Opened from the "Live demo guide" item in the sidebar (or the phone menu), so nothing floats over the work.
+  useEffect(() => {
+    const show = () => setOpen(true)
+    window.addEventListener(DEMO_GUIDE_EVENT, show)
+    return () => window.removeEventListener(DEMO_GUIDE_EVENT, show)
+  }, [])
+
+  if (pathname === '/login' || !open) return null
 
   return (
     <section className="demo-panel" aria-label="Demo guide">
       <div className="row-between">
         <strong>Live demo</strong>
         <button type="button" className="demo-close" aria-label="Close demo guide" onClick={() => setOpen(false)}>
-          <Icon name="plus" size={18} className="rot45" />
+          <Icon name="close" size={18} />
         </button>
       </div>
       <p>These are the real screens. The API is answered inside your browser with the demo data, so nothing you do leaves this device.</p>
