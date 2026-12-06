@@ -9,6 +9,7 @@ import { ThemeToggle } from '../../components/ThemeToggle'
 import { TooltipLayer } from '../../components/TooltipLayer'
 import { useLoginMutation } from './authApi'
 import { selectAuthStatus } from './authSlice'
+import { SWITCH_TO_KEY } from '../../lib/demoUsers'
 
 const POINTS: { icon: IconName; title: string; text: string }[] = [
   { icon: 'shield', title: 'Only your customers', text: 'Each agent sees and edits only the customers assigned to them.' },
@@ -17,6 +18,14 @@ const POINTS: { icon: IconName; title: string; text: string }[] = [
 ]
 
 const DEMO = import.meta.env.VITE_DEMO === '1'
+
+function readSwitchTo(): string | null {
+  try {
+    return sessionStorage.getItem(SWITCH_TO_KEY)
+  } catch {
+    return null
+  }
+}
 
 const ROLES = [
   { key: 'agent', email: 'agent@example.com', name: 'Noa Cohen', initials: 'NC', role: 'Agent', line: 'Works her own customers' },
@@ -64,18 +73,24 @@ export function LoginPage() {
       // Rendered from `error` above.
     }
   }
-  const asParam = DEMO ? new URLSearchParams(location.search).get('as') : null
+  const asParam = DEMO ? (new URLSearchParams(location.search).get('as') ?? readSwitchTo()) : null
   const autoDone = useRef(false)
   useEffect(() => {
-    if (!asParam || autoDone.current) return
+    // Wait until the previous session is gone, then sign in as the chosen user once.
+    if (!asParam || autoDone.current || status === 'authenticated') return
     const address = ROLES.find((r) => r.key === asParam)?.email ?? (asParam.includes('@') ? asParam : null)
     if (!address) return
     autoDone.current = true
+    try {
+      sessionStorage.removeItem(SWITCH_TO_KEY)
+    } catch {
+      // ignore
+    }
     login({ email: address, password: 'password' })
       .unwrap()
       .then(() => navigate('/contacts', { replace: true }))
       .catch(() => undefined) // shown from `error`
-  }, [asParam, login, navigate])
+  }, [asParam, status, login, navigate])
 
   if (status === 'authenticated') return <Navigate to={from} replace />
 

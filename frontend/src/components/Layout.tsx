@@ -17,6 +17,7 @@ import { Icon } from './Icon'
 import { ShortcutsDialog } from './ShortcutsDialog'
 import { ThemeToggle } from './ThemeToggle'
 import { UserSwitcher } from './UserSwitcher'
+import { SWITCH_TO_KEY } from '../lib/demoUsers'
 import { Toaster } from './Toaster'
 import { TooltipLayer } from './TooltipLayer'
 
@@ -72,6 +73,13 @@ export function Layout() {
 
   async function onLogout(then = '/login') {
     setLogoutError(null)
+    if (then === '/login') {
+      try {
+        sessionStorage.removeItem(SWITCH_TO_KEY) // a plain sign-out never signs anyone in
+      } catch {
+        // ignore
+      }
+    }
     try {
       await logout().unwrap()
       forgetList(user?.id)
@@ -195,6 +203,13 @@ export function Layout() {
               busy={isLoading}
               onSwitch={(email) => {
                 setMenuOpen(false)
+                // Kept in sessionStorage, not only the URL: the sign-out redirect to /login can
+                // land after ours and drop a query string.
+                try {
+                  sessionStorage.setItem(SWITCH_TO_KEY, email)
+                } catch {
+                  // Private mode: the URL below still carries it.
+                }
                 void onLogout(`/login?as=${encodeURIComponent(email)}`)
               }}
               onSignOut={() => void onLogout()}
