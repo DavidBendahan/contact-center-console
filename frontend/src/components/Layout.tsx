@@ -9,6 +9,7 @@ import { useContactStatsQuery } from '../features/contacts/contactsApi'
 import { forgetList } from '../lib/listMemory'
 import { dropAllDrafts } from '../lib/formDrafts'
 import { MOD_KEY } from '../lib/platform'
+import { SquaretalkLogo } from './Brand'
 import { Avatar } from './Avatar'
 import { CommandPalette } from './CommandPalette'
 import { NewContactDialog } from '../features/contacts/NewContactPage'
@@ -20,14 +21,6 @@ import { UserSwitcher } from './UserSwitcher'
 import { SWITCH_TO_KEY } from '../lib/demoUsers'
 import { Toaster } from './Toaster'
 import { TooltipLayer } from './TooltipLayer'
-
-export function BrandMark({ size = 18 }: { size?: number }) {
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      <Icon name="layers" size={size} />
-    </span>
-  )
-}
 
 export function Layout() {
   const user = useAppSelector(selectCurrentUser)
@@ -104,11 +97,8 @@ export function Layout() {
       <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
         <div className="sidebar-top">
           <Link to="/contacts" className="brand" onClick={() => setMenuOpen(false)}>
-            <BrandMark />
-            <span className="brand-text">
-              <span className="brand-name">Contact Center</span>
-              <span className="brand-sub">Operations console</span>
-            </span>
+            <SquaretalkLogo height={22} />
+            <span className="brand-product">Contact Center</span>
           </Link>
           <button
             type="button"
@@ -217,7 +207,7 @@ export function Layout() {
           ) : (
             user && (
               <div className="userchip">
-                <Avatar name={user.name} size="lg" />
+                <Avatar name={user.name} id={user.id} size="lg" />
                 <span className="userchip-text">
                   <span className="userchip-name">{user.name}</span>
                   <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>

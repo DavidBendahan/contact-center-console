@@ -383,7 +383,7 @@ export function ContactsListPage() {
                     {contacts.map((c, n) => (
                       <li key={c.id} data-row={n} data-id={c.id} className={n === cursor ? 'row-item is-cursor' : 'row-item'}>
                         <Link to={`/contacts/${c.id}`} className="row-link" onClick={() => rememberOpened(c.id)}>
-                          <Avatar name={c.name} kind="customer" />
+                          <Avatar name={c.name} id={c.id} kind="customer" />
                           <span className="row-main">
                             <b>
                               <Match text={c.name} q={filters.search} />
@@ -427,7 +427,7 @@ export function ContactsListPage() {
                       >
                         <td>
                           <div className="person">
-                            <Avatar name={c.name} kind="customer" />
+                            <Avatar name={c.name} id={c.id} kind="customer" />
                             <div className="person-text">
                               <Link
                                 to={`/contacts/${c.id}`}
@@ -474,7 +474,7 @@ export function ContactsListPage() {
                           <td>
                             {c.assigned_agent ? (
                               <span className="agent-cell">
-                                <Avatar name={c.assigned_agent.name} size="sm" />
+                                <Avatar name={c.assigned_agent.name} id={c.assigned_agent.id} size="sm" />
                                 <span>{c.assigned_agent.name}</span>
                               </span>
                             ) : (

@@ -153,6 +153,9 @@ timeout) must not create a second interaction.
   releases it. The draft lives in the Redux store per user and contact, so it survives
   the form unmounting; it is deliberately not written to browser storage, so a full page
   reload loses it.
+- A retry is recognised only by its key. Two separate interactions with identical notes
+  and different keys are both kept (no content-based deduplication), and a new submission
+  the agent makes by hand gets a new key: it is a new interaction, not a retry.
 
 **Why.** Only the client knows whether it is retrying; the key carries that. The lookup
 happens **inside** the interaction transaction, after the contact row is locked and the
@@ -199,7 +202,8 @@ A stale `version` is **409** `edit_conflict` with the record as it is now. The U
 field, what it was when the agent opened the form, what the other person saved, and what
 the agent typed, marking fields both changed. "Keep mine" merges the agent's own edits on
 top of the saved record, so the other person's untouched edits survive the second save.
-"Discard mine" loads theirs.
+"Use theirs" loads theirs and drops the agent's edits; it is never chosen automatically, and
+a save is never silently retried with the newer version.
 
 **Why.** Conflicts are rare (agents mostly work their own contacts), so the common path
 costs one version compare. An integer rather than `updated_at`, because two saves in the
@@ -217,6 +221,8 @@ record's new contents to someone who may no longer see it.
 - `version` is required on edit and on reassignment. Archive and restore bump the version
   (so a stale form open elsewhere conflicts) but do not require one, because they
   overwrite no field anyone edited.
+- Saves to the same contact queue on its row lock for the milliseconds of the transaction;
+  saves to different contacts do not wait for each other.
 
 **Tests.** `ContactWriteTest`: stale version → 409 with the current record; reassignment
 and archive bump the version; an edit racing an archive is refused; an agent who lost the
@@ -224,7 +230,10 @@ contact gets 404, not the record. `ConcurrencyTest`: six OS processes save edits
 the same version at the same moment; exactly one succeeds and five get a 409. Why the row
 lock matters: with `lockForUpdate()` removed, all six "succeeded" in 2 of 3 runs, because a
 version check followed by a plain UPDATE is a check-then-act race. Frontend: a mock server
-that applies real PATCH bodies proves the other agent's company change survives "Keep mine".
+that applies real PATCH bodies proves the other agent's company change survives "Keep mine";
+a second test shows a same-field conflict waits for an explicit choice with the draft kept,
+and that a save which is stale again after "Keep mine" conflicts again instead of
+overwriting.
 
 ---
 

@@ -4,7 +4,7 @@ import { toAppError } from '../../api/errors'
 import { useAppSelector } from '../../app/hooks'
 import { ErrorBanner } from '../../components/ErrorBanner'
 import { Icon, type IconName } from '../../components/Icon'
-import { BrandMark } from '../../components/Layout'
+import { SquaretalkLogo } from '../../components/Brand'
 import { ThemeToggle } from '../../components/ThemeToggle'
 import { TooltipLayer } from '../../components/TooltipLayer'
 import { useLoginMutation } from './authApi'
@@ -105,11 +105,9 @@ export function LoginPage() {
   return (
     <main className="login">
       <section className="login-art on-dark">
-        <div className="brand">
-          <BrandMark size={20} />
-          <span className="brand-name" style={{ fontSize: 17 }}>
-            Contact Center
-          </span>
+        <div className="brand brand-row">
+          <SquaretalkLogo height={26} />
+          <span className="brand-product">Contact Center</span>
         </div>
         <div className="login-pitch">
           <h2>Customer data that stays correct when several people work on it at once.</h2>
@@ -194,6 +192,7 @@ export function LoginPage() {
           </button>
 
         </form>
+        <p className="login-context">Technical assessment by David Bendahan. Not an official Squaretalk product.</p>
       </div>
       <TooltipLayer />
     </main>

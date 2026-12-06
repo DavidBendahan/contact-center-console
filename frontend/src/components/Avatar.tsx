@@ -1,34 +1,21 @@
-const HUES = [214, 162, 28, 262, 340, 190, 12, 132]
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  const first = parts[0][0] ?? ''
-  const last = parts.length > 1 ? (parts[parts.length - 1][0] ?? '') : ''
-  return (first + last).toUpperCase()
-}
+import { avatarVariant, initialsOf, type AvatarNamespace } from '../lib/avatarColor'
 
 interface Props {
   name: string
+  /** The record's permanent id: it picks the colour (lib/avatarColor.ts). */
+  id: number | string
   size?: 'sm' | 'md' | 'lg' | 'xl'
-  /** Customers are neutral squares; colleagues get a colour of their own, so the same agent always looks the same. */
+  /** Customers are squares, colleagues circles; each namespace has its own colours. */
   kind?: 'customer' | 'person'
 }
 
-export function Avatar({ name, size = 'md', kind = 'person' }: Props) {
-  if (kind === 'customer') {
-    return (
-      <span className={`avatar avatar-${size} avatar-customer`} aria-hidden="true">
-        {initials(name)}
-      </span>
-    )
-  }
-  let hash = 0
-  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-  const hue = HUES[hash % HUES.length]
+/** Decorative: the full name is always next to it, so screen readers skip it and it takes no tab stop. */
+export function Avatar({ name, id, size = 'md', kind = 'person' }: Props) {
+  const namespace: AvatarNamespace = kind === 'customer' ? 'contact' : 'user'
+  const variant = avatarVariant(namespace, id)
   return (
-    <span className={`avatar avatar-${size}`} style={{ background: `hsl(${hue} 70% 94%)`, color: `hsl(${hue} 55% 32%)` }} aria-hidden="true">
-      {initials(name)}
+    <span className={`avatar avatar-${size} av-${variant}${kind === 'customer' ? ' avatar-customer' : ''}`} aria-hidden="true">
+      {initialsOf(name)}
     </span>
   )
 }

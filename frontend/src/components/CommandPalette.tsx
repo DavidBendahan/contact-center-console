@@ -195,7 +195,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
                 }}
               >
                 {item.customer ? (
-                  <Avatar name={item.customer.name} kind="customer" size="sm" />
+                  <Avatar name={item.customer.name} id={item.customer.id} kind="customer" size="sm" />
                 ) : item.dot ? (
                   <span className="palette-icon">
                     <span className={`badge-dot dot-${item.dot}`} />

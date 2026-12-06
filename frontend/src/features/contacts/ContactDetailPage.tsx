@@ -191,9 +191,9 @@ export function ContactDetailPage() {
 
       <div className="workspace">
         <aside className="context" aria-label="Customer">
-          <section className="card identity">
+          <section className={archived ? 'card identity' : `card identity has-tone tone-${contact.status}`}>
             <div className="identity-head">
-              <Avatar name={contact.name} size="xl" kind="customer" />
+              <Avatar name={contact.name} id={contact.id} size="xl" kind="customer" />
               <div className="identity-title">
                 <h1>{contact.name}</h1>
                 {archived ? (

@@ -1,5 +1,9 @@
 # Contact Center Operations Console
 
+A technical assessment prepared for Squaretalk. The Squaretalk logo, colours (#4361EE,
+#EE1D44) and typeface (Poppins) come from squaretalk.com
+([sources](frontend/src/assets/brand/SOURCE.md)); this is not a Squaretalk product.
+
 An internal tool for customer-support agents to manage contacts and their interaction
 history. Agents work their own contacts; team leads see everything, reassign and archive.
 

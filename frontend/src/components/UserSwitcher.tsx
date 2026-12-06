@@ -66,7 +66,7 @@ export function UserSwitcher({ user, busy, onSwitch, onSignOut }: { user: User; 
                       if (!me) onSwitch(u.email)
                     }}
                   >
-                    <Avatar name={u.name} size="sm" />
+                    <Avatar name={u.name} id={u.id} size="sm" />
                     <span className="switcher-name">{u.name}</span>
                     {me ? <Icon name="check" size={14} /> : <Icon name="arrow" size={13} className="switcher-go" />}
                   </button>
@@ -117,7 +117,7 @@ export function UserSwitcher({ user, busy, onSwitch, onSignOut }: { user: User; 
         data-tip="Switch user or role"
         onClick={() => setOpen((o) => !o)}
       >
-        <Avatar name={user.name} size="lg" />
+        <Avatar name={user.name} id={user.id} size="lg" />
         <span className="userchip-text">
           <span className="userchip-name">{user.name}</span>
           <span className={isLead ? 'userchip-role lead' : 'userchip-role'}>{isLead ? 'Team lead' : 'Agent'}</span>
