@@ -331,7 +331,7 @@ export function ContactsListPage() {
             <button
               key={t.key || 'all'}
               type="button"
-              className={active ? 'status-seg is-active' : 'status-seg'}
+              className={`status-seg seg-${t.key || 'all'}${active ? ' is-active' : ''}`}
               aria-pressed={active}
               data-tip={STATUS_TIP[t.key]}
               onClick={() => dispatch(statusChanged(t.key))}
