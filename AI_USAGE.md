@@ -5,7 +5,8 @@
 | Tool | Used for |
 |---|---|
 | **Claude (Anthropic), as a coding agent** | Most of the implementation (Laravel and React), the tests, Docker and CI files, the first drafts of these documents, and running the verification: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
-| **ChatGPT (OpenAI)** | Independent review: six rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5) |
+| **ChatGPT (OpenAI)** | Independent review of the code, the user experience, the documentation and the presentation: six code rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5), then UX and presentation rounds, with suggested corrections |
+| **Claude (claude.ai), as a second reviewer** | UX and design reviews of the redesigned interface and the presentation, and a requirement-by-requirement readiness check against the assessment |
 | Framework documentation | Checking behaviour the AI was unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
 
 ## 2. How they were used
@@ -22,8 +23,36 @@
 
 ## 3. What I reviewed manually
 
-> **To be written by David before submitting:** the files and parts he has personally read
-> and can explain. Deliberately not written by an AI.
+In my own words, and plainly: here is what I checked myself and what I left to AI-assisted
+review.
+
+**What I reviewed myself**
+
+- **The product, as its user.** I went through the screens (screenshots and the live demo,
+  in both roles) and gave the feedback that shaped them: the Squaretalk branding, how the
+  list and its pagination read, readability in light and dark mode, the status colours,
+  the company picker and switching between roles.
+- **The README and the presentation.** I read them the way a reviewer would and asked for
+  them to be shorter, simpler and more visual.
+- **The two correctness requirements that matter most.** I asked for the retry
+  requirement (an accidental HTTP retry must not create a second interaction) and the
+  concurrent-editing requirement (no silent overwrites) to be checked explicitly against
+  the assessment's wording, with evidence from tests and the running API rather than a
+  description.
+
+**What was AI-assisted**
+
+- **Detailed code review and test execution.** Claude Code ran the test suites, the static
+  analysis, the benchmarks and the API checks. ChatGPT and a second Claude reviewer read
+  the code and the documents and reported findings, and each finding was checked against
+  the code before anything changed (sections 4 and 5).
+
+**An AI-generated approach we corrected** (item 6 below, in full): an early version looked
+for an existing interaction with the same idempotency key *before* checking the agent's
+access again. An agent who had just lost a contact could therefore still get a retry
+answered. The lookup now runs inside the transaction, after the contact row is locked and
+the agent re-authorized, so a retry follows exactly the same access rules as a new
+interaction. A test proves the agent now gets a 404.
 
 ## 4. AI output that was rejected or corrected
 
@@ -89,3 +118,10 @@ and why:
 | Add an index for the nightly reconciliation | Removed the nightly job instead: the write path keeps the column correct |
 | Require a version to archive or restore | They bump the version, so stale forms conflict, but overwrite no field anyone edited |
 | Keep drafts in browser storage / push revocations over WebSockets | Customer notes should not sit in browser storage on shared desks; a 404 on the next request is enough for this tool |
+
+## 6. Verification
+
+Tests, static checks and benchmark scripts were used to check the implementation. The
+commands and their limits are in [README.md](README.md); the engineering trade-offs are in
+[DECISIONS.md](DECISIONS.md). The GitLab pipeline is defined in `.gitlab-ci.yml`, and each
+job's commands pass locally, but it has not been run on a GitLab runner.
