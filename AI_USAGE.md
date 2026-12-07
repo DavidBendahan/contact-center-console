@@ -10,7 +10,7 @@ output and decided what shipped.
 | Agent | Model | Role on this project |
 |---|---|---|
 | **Builder** | **Claude Opus 5.5** (Anthropic), in Claude Code | Implementation (Laravel and React), tests, Docker and CI files, first drafts of these documents, and all verification runs: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
-| **Independent code reviewer** | **GPT-6 Pro** (OpenAI, powered by GPT-6 Astra), in ChatGPT | Six scored code rounds as a strict hiring manager with the brief and every source file (section 5), then live-app UX rounds, documentation and deck reviews; it ran its own sub-agents (visual review, mobile review, fresh demo captures) and its own browser on the live app |
+| **Independent code reviewer** | **GPT-6 Pro** (OpenAI, GPT-6 Astra), in ChatGPT | Six scored code rounds as a strict hiring manager with the brief and every source file (section 5), then live-app UX rounds, documentation and deck reviews; it ran its own sub-agents (visual review, mobile review, fresh demo captures) and its own browser on the live app |
 | **Design, UX and readiness reviewer** | **Claude Fable 5.2** (Anthropic), in claude.ai | Design and UX review rounds of the interface, an independent code review of the submission commit and of the later backend changes, a requirement-by-requirement readiness check against the assessment, first drafts of the README rewrite and of the deck, and the approval gate for every version of the presentation |
 | Framework documentation | | Checking behaviour the agents were unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
 
