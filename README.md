@@ -272,8 +272,8 @@ Choices the brief left open.
 - [ARCHITECTURE.md](ARCHITECTURE.md): what changes at production scale, the measurements,
   and how to investigate a slow Contacts page.
 - [DECISIONS.md](DECISIONS.md): eight engineering decisions and what each one costs.
-- [AI_USAGE.md](AI_USAGE.md): which AI tools were used, how the work was reviewed, and
-  what was corrected.
+- [AI_USAGE.md](AI_USAGE.md): how I led a team of AI agents (Claude Opus 5.5 building,
+  GPT-6 Pro and Claude Fable 5.2 reviewing), what I reviewed, and what was corrected.
 - [docs/REFERENCE.md](docs/REFERENCE.md): the API table, project layout, test safety
   layers and the longer notes on assumptions and limits.
 

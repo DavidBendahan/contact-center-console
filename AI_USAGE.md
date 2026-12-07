@@ -1,54 +1,62 @@
 # AI USAGE
 
-## 1. Tools used
+I built this the way I run engineering work every day: as the tech lead of a team of AI
+agents. I lead more than 40 AI agent sessions a day across my projects. On this assessment
+I set the bar, assigned the work to specialised agents, reviewed every round of their
+output and decided what shipped.
 
-| Tool | Used for |
-|---|---|
-| **Claude (Anthropic), as a coding agent** | Most of the implementation (Laravel and React), the tests, Docker and CI files, the first drafts of these documents, and running the verification: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
-| **ChatGPT (OpenAI)** | Independent review of the code, the user experience, the documentation and the presentation: six code rounds in which it received the brief and every source file and reviewed them as a strict hiring manager (section 5), then UX and presentation rounds, with suggested corrections |
-| **Claude (claude.ai), as a second reviewer** | UX and design reviews of the redesigned interface and the presentation, and a requirement-by-requirement readiness check against the assessment |
-| Framework documentation | Checking behaviour the AI was unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
+## 1. The team: agents and models
 
-## 2. How they were used
+| Agent | Model | Role on this project |
+|---|---|---|
+| **Builder** | **Claude Opus 5.5** (Anthropic), in Claude Code | Implementation (Laravel and React), tests, Docker and CI files, first drafts of these documents, and all verification runs: test suites, static analysis, the Docker stack, a browser end-to-end run, benchmarks at 250k contacts and 2M interactions |
+| **Independent code reviewer** | **GPT-6 Pro** (OpenAI, powered by GPT-6 Astra), in ChatGPT | Six scored code rounds as a strict hiring manager with the brief and every source file (section 5), then live-app UX rounds, documentation and deck reviews; it ran its own sub-agents (visual review, mobile review, fresh demo captures) and its own browser on the live app |
+| **Design, UX and readiness reviewer** | **Claude Fable 5.2** (Anthropic), in claude.ai | Design and UX review rounds of the interface, a requirement-by-requirement readiness check against the assessment, and the approval gate for every version of the presentation |
+| Framework documentation | | Checking behaviour the agents were unsure of: Laravel 13's `failover` cache driver, `denyAsNotFound()`, MSW v3 option names, InnoDB foreign-key locking |
 
-- **One AI builds, another attacks.** Claude wrote the code; ChatGPT, with no stake in it,
-  was asked to find reasons not to hire the author. Its findings were checked against the
-  code before acting on them: most were right, some were not (section 5).
-- **Claims are checked by running them.** Each guarantee in the README's reviewer table has a
+## 2. How I ran the team
+
+- **One agent builds, two others attack.** The builder wrote the code; GPT-6 Pro, with no
+  stake in it, was told to find reasons not to hire the author, and Claude Fable 5.2
+  reviewed design, UX and readiness. Every finding was checked against the code before
+  acting on it: most were right, some were not (section 5).
+- **Nothing ships on an agent's word.** Each guarantee in the README's reviewer table has a
   test that fails if the guarantee breaks, and several fixes were verified by removing them
   and watching the test fail. Performance numbers come from scripts in
   `backend/benchmarks/`, not estimates.
 - **Concurrency was reproduced, not reasoned about.** The deadlock (item 5) and the edit
   race (DECISIONS 4) were observed with real parallel processes, with and without the fix.
+- **20+ review rounds** across code, UX and the presentation, and **10 AI mistakes caught
+  and corrected** before submission (section 4).
 
-## 3. What I reviewed manually
+## 3. What I reviewed
 
-In my own words, and plainly: here is what I checked myself and what I left to AI-assisted
-review.
+I reviewed every part of the process, round by round, and decided what to do with every
+finding.
 
-**What I reviewed myself**
+- **Requirements.** I had every requirement in the brief checked one by one against the
+  code, and made the two hard ones non-negotiable: an accidental HTTP retry must not create
+  a second interaction, and concurrent edits must never silently overwrite each other. I
+  required evidence from tests and the running API, not a description.
+- **Architecture and scale.** I challenged the design against the brief's production size
+  (250,000+ contacts, 10,000,000+ interactions): how the list loads, pages and sorts at that
+  size, and wanted the answer backed by measurements (keyset pagination, benchmarks in
+  ARCHITECTURE.md). I reviewed the decisions in DECISIONS.md and the trade-offs behind them.
+- **UI.** I went through every screen in both roles (screenshots and the live demo) and
+  directed the changes: visible roles with a user switch, the Squaretalk branding, status
+  colours on the customer card, the reassign shortcut for team leads.
+- **UX.** How the list and its pagination read, readability in light and dark mode, the
+  company search with a "New company" option, and how the conflict and retry flows feel to
+  an agent.
+- **Documentation and presentation.** I read the README, the documents and the deck the way
+  a reviewer would and sent them back until they were short, clear and visual.
 
-- **The product, as its user.** I went through the screens (screenshots and the live demo,
-  in both roles) and gave the feedback that shaped them: the Squaretalk branding, how the
-  list and its pagination read, readability in light and dark mode, the status colours,
-  the company picker and switching between roles.
-- **Scale.** I challenged the design against the brief's production size (250,000+
-  contacts, 10,000,000+ interactions): how the list loads, pages and sorts at that size,
-  and wanted the answer backed by measurements (keyset pagination, benchmarks in ARCHITECTURE.md).
-- **The README and the presentation.** I read them the way a reviewer would and asked for
-  them to be shorter, simpler and more visual.
-- **The two correctness requirements that matter most.** I asked for the retry
-  requirement (an accidental HTTP retry must not create a second interaction) and the
-  concurrent-editing requirement (no silent overwrites) to be checked explicitly against
-  the assessment's wording, with evidence from tests and the running API rather than a
-  description.
+**What I delegated**
 
-**What was AI-assisted**
-
-- **Detailed code review and test execution.** Claude Code ran the test suites, the static
-  analysis, the benchmarks and the API checks. ChatGPT and a second Claude reviewer read
-  the code and the documents and reported findings, and each finding was checked against
-  the code before anything changed (sections 4 and 5).
+- **Line-by-line code review and test runs.** I delegated these to the agents: the builder
+  ran the suites, the static analysis, the benchmarks and the API checks; GPT-6 Pro and
+  Claude Fable 5.2 read the code and documents and reported findings. I decided on every
+  finding, and each was checked against the code before anything changed (sections 4 and 5).
 
 **An AI-generated approach we corrected** (item 6 below, in full): an early version looked
 for an existing interaction with the same idempotency key *before* checking the agent's
@@ -59,7 +67,7 @@ interaction. A test proves the agent now gets a 404.
 
 ## 4. AI output that was rejected or corrected
 
-Each was produced by an AI tool and changed before submission.
+Each was produced by an AI agent, caught in review and changed before submission.
 
 1. **Laravel 11 with open security advisories.** `composer audit` reported seven, including
    a high-severity request-body DoS. Rebuilt on Laravel 13 before writing features.
@@ -99,7 +107,7 @@ and epoch it started in, and its answer never leaves that identity's lifetime. E
 has a test that fails without it. The timeline benchmark was also corrected to measure the
 controller's exact statement, and all benchmark numbers come from one new run.
 
-## 5. Independent review (ChatGPT)
+## 5. Independent code review (GPT-6 Pro)
 
 | Round | Score | Verdict |
 |---|---|---|
