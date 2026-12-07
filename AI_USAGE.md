@@ -32,6 +32,9 @@ review.
   in both roles) and gave the feedback that shaped them: the Squaretalk branding, how the
   list and its pagination read, readability in light and dark mode, the status colours,
   the company picker and switching between roles.
+- **Scale.** I challenged the design against the brief's production size (250,000+
+  contacts, 10,000,000+ interactions): how the list loads, pages and sorts at that size,
+  and wanted the answer backed by measurements (keyset pagination, benchmarks in ARCHITECTURE.md).
 - **The README and the presentation.** I read them the way a reviewer would and asked for
   them to be shorter, simpler and more visual.
 - **The two correctness requirements that matter most.** I asked for the retry
